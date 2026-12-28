@@ -11,7 +11,7 @@ export interface Collection {
   moments: Moment[]
 }
 
-export type PickedMoment = Moment & { nextStep?: number }
+export type PickedMoment = Moment & { nextStep?: number; onlyMoment?: boolean }
 
 export function draw(
   moments: Moment[],
@@ -52,8 +52,9 @@ export function draw(
     const start = pos % n
     for (let i = start; i < n; i++, pos++) {
       const moment = items[i]
-      if (playable(moment))
-        return pos === step ? moment : { ...moment, nextStep: pos + 1 }
+      if (!playable(moment)) continue
+      const pick = count === 1 ? { ...moment, onlyMoment: true } : moment
+      return pos === step ? pick : { ...pick, nextStep: pos + 1 }
     }
   }
 }

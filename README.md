@@ -1,6 +1,6 @@
 # earworm
 
-Share the part that stuck with you. One collection, a standalone page, an inline YouTube player and a linked SVG badge. Mystery mode shuffles individual moments. Again replays the current one. Another picks the next one.
+Share the part that stuck with you. One collection, a standalone page, an inline YouTube player and a linked SVG badge. Mystery mode shuffles individual moments. Again replays the current one. Another picks the next one and disappears when only one playable moment remains.
 
 If YouTube reports a missing video or blocks embedded playback, **Another** skips all moments from that video until reload. **Again** retries it. A successful retry puts it back in the shuffle.
 

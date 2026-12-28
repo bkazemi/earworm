@@ -109,7 +109,7 @@ ${triangle}</button></div>
 <header><a><i class="ear"></i>earworm</a><button id="close" aria-label="Collapse" title="Collapse">${triangle}</button></header>
 <div id="screen"></div>
 <div aria-live="polite"><h2></h2><p id="note"></p><p id="status"></p></div>
-<footer><button id="again">Again</button><button id="next">Another</button></footer>
+<footer><button id="again">Again</button><button id="next" hidden>Another</button></footer>
 </div></section>`
 const get = (s: string) => root.querySelector<HTMLElement>(s)!
 const intro = get("#intro"),
@@ -209,7 +209,8 @@ function createPlayer(): Promise<Player> {
               note.textContent = current.note || ""
               status.textContent = ""
             }
-            if (data === 0) status.textContent = "Play it again or try another."
+            if (data === 0)
+              status.textContent = current?.onlyMoment ? "Play it again." : "Play it again or try another."
           },
           onAutoplayBlocked: () => {
             status.textContent = "Press play in the video to start."
@@ -222,7 +223,9 @@ function createPlayer(): Promise<Player> {
             status.textContent =
               data === 153
                 ? "YouTube couldn’t identify this site. Open the collection using the earworm link."
-                : "This video can’t play here. Try another moment."
+                : current.onlyMoment
+                  ? "This video can’t play here. Try Again."
+                  : "This video can’t play here. Try another moment."
           },
         },
       })
@@ -267,8 +270,10 @@ async function load(replay = false) {
   } finally {
     next.disabled = again.disabled = false
     again.hidden = !current
+    next.hidden = !!current?.onlyMoment
     next.textContent = current ? "Another" : "Retry"
-    if (document.activeElement === document.body && active instanceof HTMLElement) active.focus()
+    if (document.activeElement === document.body && active instanceof HTMLElement)
+      (active === next && next.hidden ? again : active).focus()
   }
 }
 
