@@ -4,17 +4,22 @@ earworm lets you share your favorite parts of songs. Pick where each moment star
 
 ## Quick start
 
-Build the [example collection](example.yaml) with Node.js 22.18+ and npm. The local preview uses Python 3.
+You need Node.js 22.18+ and npm. In a new directory, save this as `earworm.yaml`.
+
+```yaml
+name: My Earworms
+songs:
+  - youtube: "https://youtu.be/M7lc1UVf-VE?t=42"
+```
+
+Build the collection and preview it. The local preview uses Python 3.
 
 ```sh
-npm ci
-npm run build
-cp example.yaml earworm.yaml
-node dist/cli.js build
+npx @bkazemi/earworm build
 python3 -m http.server 8000 --bind 127.0.0.1 --directory public
 ```
 
-Open [localhost:8000](http://localhost:8000/).
+Open [localhost:8000](http://localhost:8000/). When it looks right, [publish it](#publish) to a static host or a Cloudflare Worker.
 
 ## Write a collection
 
@@ -45,7 +50,7 @@ songs:
 
 ### Static hosting
 
-After each edit, run `node dist/cli.js build` and upload the generated files from `public/` to a dedicated directory on your host.
+After each edit, run `npx @bkazemi/earworm build` and upload the generated files from `public/` to a dedicated directory on your host.
 
 For a collection at `https://example.org/music/`, place this script where you want the player to appear.
 
@@ -61,11 +66,11 @@ The slug defaults to `music`. Using `ben` creates a Worker and KV namespace name
 
 ```sh
 npx wrangler login
-EARWORM_SLUG=ben node dist/cli.js deploy
-node dist/cli.js publish
+EARWORM_SLUG=ben npx @bkazemi/earworm deploy
+npx @bkazemi/earworm publish
 ```
 
-Keep `.earworm/wrangler.json` for future updates. After editing the collection, run `node dist/cli.js publish`. Run `node dist/cli.js deploy` again only for code changes. If you set `EARWORM_SLUG` again, it must match the saved slug.
+Keep `.earworm/wrangler.json` for future updates. After editing the collection, run `npx @bkazemi/earworm publish`. To update earworm itself, run `npx @bkazemi/earworm@latest deploy`. If you set `EARWORM_SLUG` again, it must match the saved slug.
 
 Use the Worker URL printed by Wrangler and the collection path printed by earworm.
 
@@ -89,6 +94,17 @@ Use HTTPS in production. Below 228 px wide, the button opens the collection page
 
 ## Development
 
+From a clone of the repository, build the CLI and run it on the [example collection](example.yaml).
+
+```sh
+npm ci
+npm run build
+cp example.yaml earworm.yaml
+node dist/cli.js build
+```
+
+Run the tests.
+
 ```sh
 npx playwright install chromium
 npm test
@@ -96,4 +112,13 @@ npm test
 
 The test suite builds and type-checks the project, runs a local Worker with KV, and exercises the player in Chromium with a simulated YouTube API.
 
-The earworm logo uses Nunito Bold (font license in `dist/OFL.txt`).
+To release, bump the version on `main` and push the tag. GitHub Actions tests the tagged commit and publishes it to npm.
+
+```sh
+npm version patch
+git push --follow-tags
+```
+
+## License
+
+[MIT](LICENSE). The earworm logo, player, and badge use Nunito Bold, licensed under the SIL Open Font License (`dist/OFL.txt`).
