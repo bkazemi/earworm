@@ -9,6 +9,7 @@
     "earworm": "dist/cli.js"
   },
   "files": [
+    "logo.svg",
     "dist/cli.js",
     "dist/worker.js",
     "dist/earworm.js",
