@@ -1,0 +1,119 @@
+import { execFileSync } from "node:child_process"
+import {
+  mkdirSync,
+  readFileSync,
+  writeFileSync,
+  renameSync,
+  copyFileSync,
+  existsSync,
+  unlinkSync,
+} from "node:fs"
+import { createRequire } from "node:module"
+import { dirname, join } from "node:path"
+import { normalize } from "./input.ts"
+import { page } from "./shared.ts"
+
+const asset = (name: string) => new URL(name, import.meta.url)
+const config = ".earworm/wrangler.json"
+function wrangler(...args: string[]) {
+  const root = dirname(createRequire(import.meta.url).resolve("wrangler/package.json"))
+  execFileSync(process.execPath, [join(root, "bin/wrangler.js"), ...args, "--config", config], {
+    stdio: "inherit",
+  })
+}
+
+function readSettings() {
+  if (!existsSync(config)) throw Error("Run earworm deploy first")
+  const settings = JSON.parse(readFileSync(config, "utf8"))
+  const slug = process.env.EARWORM_SLUG
+  if (slug !== undefined && slug !== settings.vars.SLUG)
+    throw Error(`EARWORM_SLUG does not match the configured slug "${settings.vars.SLUG}" in ${config}`)
+  return settings
+}
+
+function main() {
+  const command = process.argv[2]
+  if (command === "deploy") {
+    mkdirSync(".earworm", { recursive: true })
+    if (!existsSync(config)) {
+      const slug = process.env.EARWORM_SLUG ?? "music"
+      if (!/^[a-z][a-z0-9-]{0,39}$/.test(slug)) throw Error("Invalid EARWORM_SLUG")
+      writeFileSync(
+        config,
+        JSON.stringify(
+          {
+            name: "earworm-" + slug,
+            main: "worker.js",
+            compatibility_date: "2026-07-01",
+            workers_dev: true,
+            vars: { SLUG: slug },
+          },
+          null,
+          2,
+        ),
+      )
+    }
+    const settings = readSettings()
+    copyFileSync(asset("worker.js"), ".earworm/worker.js")
+    if (!settings.kv_namespaces?.length)
+      wrangler(
+        "kv",
+        "namespace",
+        "create",
+        settings.name,
+        "--binding",
+        "COLLECTION",
+        "--update-config",
+      )
+    wrangler("deploy")
+    console.log("Collection path /" + settings.vars.SLUG + "/")
+    return
+  }
+  if (command !== "build" && command !== "publish")
+    throw Error("Usage: earworm build | deploy | publish")
+  const data = normalize(readFileSync("earworm.yaml", "utf8"))
+  const json = JSON.stringify(data)
+  if (command === "publish") {
+    readSettings()
+    const path = ".earworm/" + crypto.randomUUID() + ".json"
+    writeFileSync(path, json, { mode: 0o600, flag: "wx" })
+    try {
+      wrangler(
+        "kv",
+        "key",
+        "put",
+        "collection",
+        "--binding",
+        "COLLECTION",
+        "--remote",
+        "--path",
+        path,
+      )
+    } finally {
+      unlinkSync(path)
+    }
+    return
+  }
+  if (
+    existsSync("public/index.html") &&
+    (!existsSync("public/music.json") ||
+      !readFileSync("public/index.html", "utf8").includes('data-page src="earworm.js"'))
+  )
+    throw Error("Refusing to overwrite public/index.html. Run build in a dedicated directory.")
+  console.warn(
+    "Static publishing exposes ALL moments and notes in public/music.json, even in Mystery mode.",
+  )
+  mkdirSync("public", { recursive: true })
+  for (const name of ["earworm.js", "badge.svg", "OFL.txt"])
+    copyFileSync(asset(name), "public/" + name)
+  writeFileSync("public/music.json.tmp", json)
+  renameSync("public/music.json.tmp", "public/music.json")
+  writeFileSync("public/index.html.tmp", page(data.name))
+  renameSync("public/index.html.tmp", "public/index.html")
+}
+try {
+  main()
+} catch (error) {
+  console.error((error as Error).message)
+  process.exitCode = 1
+}

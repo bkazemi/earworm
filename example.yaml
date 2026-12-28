@@ -1,0 +1,12 @@
+name: My Earworms
+mode: mystery
+songs:
+  - youtube: "https://youtu.be/M7lc1UVf-VE?t=42"
+  - youtube: dQw4w9WgXcQ
+    title: Never Gonna Give You Up
+    artist: Rick Astley
+    snippets:
+      - start: "0:42"
+        end: "0:56"
+        note: Love this bassline
+      - start: 134

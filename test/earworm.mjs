@@ -1,0 +1,368 @@
+import test from "node:test"
+import assert from "node:assert/strict"
+import { mkdirSync, readFileSync, writeFileSync, mkdtempSync, rmSync } from "node:fs"
+import { tmpdir } from "node:os"
+import { resolve, join } from "node:path"
+import { promisify } from "node:util"
+import { execFile, spawnSync } from "node:child_process"
+import { createServer } from "node:http"
+import { once } from "node:events"
+import { chromium } from "playwright"
+import { Miniflare, convertV4MiniflareOptions } from "miniflare"
+import { normalize } from "../src/input.ts"
+import { draw } from "../src/shared.ts"
+
+const example = readFileSync("example.yaml", "utf8")
+const collection = JSON.parse(JSON.stringify(normalize(example)))
+const id = "M7lc1UVf-VE"
+test("normalize, validate and allowlist", () => {
+  const parse = (song) => normalize("songs:\n  - youtube: " + song).moments[0]
+  assert.deepEqual(collection.moments[0], { youtubeVideoId: id, startSeconds: 42 })
+  assert.equal(parse("https://www.youtube.com/watch?v=" + id + "&t=1m3s").startSeconds, 63)
+  assert.equal(parse("https://youtu.be/" + id + "?t=1\n    start: 0").startSeconds, 0)
+  assert.equal(parse(id + '\n    start: "3:04"').startSeconds, 184)
+  for (const field of ["title: 1979", "artist: 311", "note:"])
+    assert.throws(
+      () => parse(id + "\n    start: 0\n    " + field),
+      /Put numbers in quotes and remove blank fields/,
+    )
+  for (const song of [
+    "bad\n    start: 0",
+    "https://evil.com/watch?v=" + id + "&t=0",
+    id,
+    ...[
+      "-1",
+      "1.3",
+      "null",
+      "3:60",
+      "0\n    end: 0",
+      "5\n    duration: 5",
+      "0\n    secret: nope",
+      "0\n    start: 2",
+      "!custom 1",
+    ].map((t) => id + "\n    start: " + t),
+  ])
+    assert.throws(() => parse(song), song)
+  assert.throws(() => normalize("songs: &x [*x]"))
+  assert.throws(() => parse(id + "\n    title: Foo: Bar"), /Invalid YAML\..*line 3, column \d+/)
+})
+
+test("complete rounds, including one and two moments", () => {
+  for (let n = 1; n < 10; n++) {
+    const items = Array.from({ length: n }, (_, i) => i)
+    for (let seed = 0; seed < 50; seed++) {
+      let last
+      for (let round = 0; round < 6; round++) {
+        const picks = items.map((i) => draw(items, seed, n * round + i))
+        assert.equal(new Set(picks).size, n)
+        if (n > 1) assert.notEqual(picks[0], last)
+        last = picks.at(-1)
+      }
+    }
+  }
+})
+
+async function serve(t, fn) {
+  const server = createServer(fn).listen(0, "127.0.0.1")
+  await once(server, "listening")
+  t.after(() => server.close())
+  return "http://127.0.0.1:" + server.address().port + "/"
+}
+
+test("first deploy creates KV and uploads a Worker, then publish writes to KV", async (t) => {
+  const cwd = mkdtempSync(join(tmpdir(), "earworm-"))
+  t.after(() => rmSync(cwd, { recursive: true, force: true }))
+  writeFileSync(join(cwd, "earworm.yaml"), example)
+  const namespace = "a".repeat(32)
+  const account = "b".repeat(32)
+  const prefix = `/accounts/${account}`
+  const script = prefix + "/workers/scripts/earworm-ben"
+  let upload
+  const writes = []
+  const api = await serve(t, async (req, res) => {
+    const path = req.url.split("?")[0]
+    let body = ""
+    req.setEncoding("utf8")
+    for await (const chunk of req) body += chunk
+    res.setHeader("Content-Type", "application/json")
+    if (path === prefix + "/workers/services/earworm-ben") {
+      const errors = [{ code: 10090, message: "Worker not found" }]
+      return res.writeHead(404).end(JSON.stringify({ success: false, errors }))
+    }
+    let result = {}
+    if (path === prefix + "/storage/kv/namespaces" && req.method === "POST")
+      result = { id: namespace }
+    if (path === script + "/deployments") result = { deployments: [] }
+    if (path === script + "/secrets") result = []
+    if (path === prefix + "/workers/subdomain") result = { subdomain: "test" }
+    if (path === prefix + "/workers/workers/earworm-ben")
+      result = { subdomain: { enabled: true, previews_enabled: true } }
+    if (req.method === "PUT" && path === script) {
+      upload = new Response(body, { headers: { "Content-Type": req.headers["content-type"] } })
+      result = { id: "earworm-ben", deployment_id: "test", startup_time_ms: 1 }
+    } else if (req.method === "PUT") writes.push({ path: req.url, body })
+    res.end(JSON.stringify({ success: true, result, errors: [], messages: [] }))
+  })
+  const run = (command, slug) =>
+    promisify(execFile)(process.execPath, [resolve("dist/cli.js"), command], {
+      cwd,
+      env: {
+        PATH: process.env.PATH,
+        HOME: cwd,
+        EARWORM_SLUG: slug,
+        CLOUDFLARE_API_BASE_URL: api.slice(0, -1),
+        CLOUDFLARE_ACCOUNT_ID: account,
+        CLOUDFLARE_API_TOKEN: "test",
+        WRANGLER_SEND_METRICS: "false",
+      },
+    })
+  await run("deploy", "ben")
+  const settings = JSON.parse(readFileSync(join(cwd, ".earworm/wrangler.json"), "utf8"))
+  assert.deepEqual(settings.kv_namespaces, [{ binding: "COLLECTION", id: namespace }])
+  assert.ok(upload)
+  const form = await upload.formData()
+  const metadata = JSON.parse(form.get("metadata"))
+  assert.ok(metadata.bindings.some((b) => b.name === "COLLECTION" && b.namespace_id === namespace))
+  assert.match(await form.get(metadata.main_module).text(), /Collection unavailable/)
+  for (const command of ["deploy", "publish"])
+    await assert.rejects(run(command, "other"), /EARWORM_SLUG does not match/)
+  await run("publish", "ben")
+  assert.deepEqual(writes, [{
+    path: `${prefix}/storage/kv/namespaces/${namespace}/values/collection`,
+    body: JSON.stringify(collection),
+  }])
+})
+
+test("static build, local Worker KV, pages and cross-origin widgets", async (t) => {
+  const cwd = mkdtempSync(join(tmpdir(), "earworm-"))
+  t.after(() => rmSync(cwd, { recursive: true, force: true }))
+  const input = join(cwd, "earworm.yaml")
+  const run = (cmd) =>
+    spawnSync(process.execPath, [resolve("dist/cli.js"), cmd], { cwd, encoding: "utf8" })
+  writeFileSync(input, example)
+  const index = join(cwd, "public/index.html")
+  mkdirSync(join(cwd, "public"))
+  writeFileSync(index, "Existing home page")
+  assert.match(run("build").stderr, /Refusing to overwrite public\/index.html/)
+  assert.equal(readFileSync(index, "utf8"), "Existing home page")
+  rmSync(index)
+  const blocked = join(cwd, "public/music.json.tmp")
+  mkdirSync(blocked)
+  assert.notEqual(run("build").status, 0)
+  rmSync(blocked, { recursive: true })
+  const built = run("build")
+  assert.equal(built.status, 0, built.stderr)
+  const file = (name) => readFileSync(join(cwd, "public", name), "utf8")
+  const json = file("music.json")
+  assert.deepEqual(JSON.parse(json), collection)
+  writeFileSync(input, "songs: [{youtube: bad}]")
+  for (const command of ["build", "publish"]) assert.match(run(command).stderr, /Song 1/)
+  assert.equal(file("music.json"), json)
+
+  const mf = new Miniflare(
+    convertV4MiniflareOptions({
+      workers: [
+        {
+          name: "test",
+          modules: true,
+          scriptPath: "dist/worker.js",
+          kvNamespaces: ["COLLECTION"],
+          bindings: { SLUG: "ben" },
+        },
+      ],
+    }),
+  )
+  t.after(() => mf.dispose())
+  const worker = new URL("ben/", await mf.ready).href
+  const kv = await mf.getKVNamespace("COLLECTION", "test")
+  await kv.put("collection", json)
+  assert.equal((await fetch(worker + "music.json")).status, 404)
+  assert.equal((await fetch(worker + "random", { method: "PUT" })).status, 405)
+  for (const path of ["embed.js", "badge.svg"])
+    assert.equal((await fetch(worker + path)).headers.get("cache-control"), "public, max-age=3600")
+  assert.equal((await fetch(worker)).headers.get("cache-control"), "no-store")
+  for (let step = 0; step < 7; step++) {
+    const result = await fetch(worker + "random?seed=23&step=" + step)
+    assert.equal(result.headers.get("cache-control"), "no-store")
+    assert.deepEqual(await result.json(), draw(collection.moments, 23, step))
+  }
+
+  const site = await serve(t, (req, res) => {
+    const path = req.url.slice(1) || "index.html"
+    const type = {
+      "index.html": "text/html",
+      "music.json": "application/json",
+      "badge.svg": "image/svg+xml",
+      "earworm.js": "text/javascript",
+    }[path]
+    if (!type) return res.writeHead(404).end()
+    res.writeHead(200, { "Content-Type": type, "Access-Control-Allow-Origin": "*" }).end(file(path))
+  })
+  const host = await serve(t, (req, res) => {
+    const remote = req.url === "/worker"
+    const script = remote
+      ? 'src="' + worker + 'embed.js"'
+      : 'src="' + site + 'earworm.js" data-src="' + site + 'music.json"'
+    res.end("<!doctype html><body><script " + script + " defer></script>")
+  })
+  const browser = await chromium.launch()
+  t.after(() => browser.close())
+  const page = await browser.newPage()
+  page.setDefaultTimeout(4000)
+  const errors = []
+  page.on("pageerror", (e) => errors.push(e.message))
+  await page.route("https://www.youtube.com/iframe_api", (route) =>
+    route.fulfill({
+      contentType: "text/javascript",
+      body: `if (!window.YT?.loading) {
+    window.calls=[]
+    window.YT={Player:class {
+      constructor(node,{events}) {
+        window.player=this
+        this.events=events
+        node.replaceWith(document.createElement("iframe"))
+        events.onReady({target:this})
+      }
+      change(data){this.state=data;this.events.onStateChange({data,target:this})}
+      getPlayerState(){return this.state}
+      getVideoData(){return {title:"Fallback"}}
+      pauseVideo(){this.change(2)}
+      playVideo(){this.change(1)}
+      loadVideoById(args){calls.push(args);this.playVideo()}
+    }}}`,
+    }),
+  )
+  const click = (name) => page.getByRole("button", { name, exact: true }).click()
+  const calls = () => page.evaluate(() => window.calls)
+  for (const base of [site, worker]) {
+    await page.goto(host)
+    await page.setContent(`<a href="${base}"><img alt="Play earworm" src="${base}badge.svg"></a>`)
+    assert.equal(await page.locator("img").evaluate((img) => img.naturalWidth), 134)
+    await page.getByRole("link", { name: "Play earworm" }).click()
+    await page.waitForURL(base)
+    for (const inline of [false, true]) {
+      await page.setViewportSize({ width: inline ? 960 : 375, height: 820 })
+      await page.goto(inline ? host + (base === site ? "static" : "worker") : base)
+      if (inline) {
+        const layout = base === site ? "flex" : "grid"
+        await page.addStyleTag({ content: `body{display:${layout};place-items:center}` })
+      }
+      assert.equal(await calls(), undefined)
+      await click("Play an earworm")
+      await page.locator("h2").waitFor()
+      assert.equal(await page.locator("a:visible").getAttribute("href"), base)
+      assert.ok((await page.locator("iframe").boundingBox()).height >= 200)
+      await click("Again")
+      const [first, replay] = await calls()
+      assert.deepEqual(first, replay)
+      if (inline) {
+        assert.equal((await page.locator("iframe").boundingBox()).width, 612)
+        for (const state of [1, 3, 2, 0]) {
+          await page.evaluate((s) => player.change(s), state)
+          await click("Collapse")
+          assert.notEqual(await page.evaluate(() => player.state), 1)
+          await click("Reopen earworm")
+          assert.equal(await page.evaluate(() => player.state === 1), state === 1 || state === 3)
+        }
+        assert.equal((await calls()).length, 2)
+      }
+      await page.evaluate(() => player.events.onAutoplayBlocked())
+      await page.getByText("Press play in the video to start.").waitFor()
+      await page.evaluate(() => player.events.onError({ data: 101 }))
+      await page.getByText(/can’t play/).waitFor()
+      for (let i = 0; i < 3; i++) await click("Another")
+      await page.waitForFunction(() => calls.length === 5)
+      const picks = (await calls()).slice(1)
+      assert.notDeepEqual(picks[2], picks[3])
+      assert.deepEqual(
+        picks
+          .slice(0, 3)
+          .sort((a, b) => a.startSeconds - b.startSeconds || a.videoId.localeCompare(b.videoId)),
+        [
+          { videoId: "dQw4w9WgXcQ", startSeconds: 42, endSeconds: 56 },
+          { videoId: id, startSeconds: 42 },
+          { videoId: "dQw4w9WgXcQ", startSeconds: 134 },
+        ],
+      )
+    }
+    await page.goto(host + (base === site ? "static" : "worker"))
+    await page.addStyleTag({ content: "body{width:190px}" })
+    const restored = await page.locator(".play").evaluate((button) => {
+      button.click()
+      return button.checkVisibility() && button.getRootNode().querySelector(".panel").hidden
+    })
+    assert.ok(restored)
+    await page.waitForURL(base)
+    assert.equal(await calls(), undefined)
+    await page.goBack()
+    await page.getByRole("button", { name: "Play an earworm" }).waitFor()
+  }
+  await page.emulateMedia({ colorScheme: "dark" })
+  await page.goto(host + "worker")
+  const logo = page.locator(".play img")
+  assert.equal(await logo.evaluate((img) => getComputedStyle(img).mixBlendMode), "multiply")
+
+  const collapsed = Promise.withResolvers()
+  await page.route(worker + "random?*", async (route) => {
+    await collapsed.promise
+    await route.continue()
+  }, { times: 1 })
+  await click("Play an earworm")
+  await click("Collapse")
+  collapsed.resolve()
+  await page.locator("#next:enabled").waitFor({ state: "attached" })
+  assert.deepEqual(await calls(), [])
+  await click("Reopen earworm")
+  assert.equal((await calls()).length, 1)
+
+  await page.locator("#next").focus()
+  for (const count of [2, 3]) {
+    await page.keyboard.press("Enter")
+    await page.waitForFunction((n) => calls.length === n, count)
+  }
+
+  assert.equal(await page.evaluate(() => player.state), 1)
+  await page.evaluate(() => {
+    Object.defineProperty(document, "hidden", { value: true })
+    document.dispatchEvent(new Event("visibilitychange"))
+  })
+  assert.equal(await page.evaluate(() => player.state), 2)
+  await page.evaluate(() => player.playVideo())
+  assert.equal(await page.evaluate(() => player.state), 2)
+
+  await page.route(site + "music.json", (route) => route.abort(), { times: 1 })
+  await page.goto(site)
+  await click("Play an earworm")
+  await page.getByText(/Check your connection/).waitFor()
+  await click("Retry")
+  await page.locator("h2").waitFor()
+
+  await kv.put("collection", '{"moments":[]}')
+  await page.goto(worker)
+  await click("Play an earworm")
+  await page.getByText(/No moments/).waitFor()
+  await kv.put("collection", JSON.stringify({ moments: [collection.moments[0]] }))
+  await click("Retry")
+  await page.getByText("Fallback").waitFor()
+  await click("Another")
+  await page.waitForFunction(() => calls.length === 2)
+  assert.equal((await calls()).length, 2)
+  const edited = example.replace("My Earworms", '"</title><script>bad()</script>"')
+  writeFileSync(input, edited)
+  assert.equal(run("build").status, 0)
+  await page.goto(site)
+  assert.equal(await page.locator("h1").textContent(), "</title><script>bad()</script>")
+  await page.clock.install()
+  await page.goto(site)
+  await page.route("https://www.youtube.com/iframe_api", (route) =>
+    route.fulfill({ contentType: "text/javascript", body: "window.YT = { loading: 1 }" }),
+    { times: 1 },
+  )
+  await click("Play an earworm")
+  await page.waitForFunction(() => window.YT?.loading)
+  await page.clock.fastForward(12001)
+  await page.getByText(/Check your connection/).waitFor()
+  await click("Again")
+  await page.locator("h2").waitFor()
+  assert.deepEqual(errors, [])
+})

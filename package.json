@@ -1,0 +1,35 @@
+{
+  "name": "earworm-embed",
+  "version": "0.1.0",
+  "type": "module",
+  "engines": {
+    "node": ">=22.18"
+  },
+  "bin": {
+    "earworm": "dist/cli.js"
+  },
+  "files": [
+    "dist/cli.js",
+    "dist/worker.js",
+    "dist/earworm.js",
+    "dist/badge.svg",
+    "dist/OFL.txt"
+  ],
+  "scripts": {
+    "build": "node build.mjs",
+    "prepack": "npm run build",
+    "test": "npm run build && tsc --noEmit && node --test test/*.mjs"
+  },
+  "dependencies": {
+    "wrangler": "4.151.0",
+    "yaml": "^2.9.1"
+  },
+  "devDependencies": {
+    "@fontsource/nunito": "^5.3.1",
+    "@types/node": "24.19.4",
+    "esbuild": "0.28.2",
+    "miniflare": "5.20261012.0-beta",
+    "playwright": "1.66.0",
+    "typescript": "5.9.3"
+  }
+}
