@@ -1,3 +1,4 @@
+import pkg from "./package.json" with { type: "json" }
 import { build } from "esbuild"
 import { writeFileSync, readFileSync, copyFileSync, mkdirSync, chmodSync } from "node:fs"
 
@@ -10,6 +11,7 @@ const face =
   readFileSync(font + "files/nunito-latin-700-normal.woff2", "base64") +
   ")}"
 const badge = `<svg xmlns="http://www.w3.org/2000/svg" width="134" height="36" viewBox="0 0 134 36">
+<metadata>earworm ${pkg.version}</metadata>
 <title>Play earworm</title><style>${face}</style><rect width="134" height="36" rx="18" fill="white" stroke="#252722"/>
 <image x="7" y="4" width="28" height="28" href="${head}"/>
 <text x="36" y="24" font-family="EarwormNunito,sans-serif" font-weight="700" font-size="17" fill="#252722">earworm</text>
@@ -24,7 +26,7 @@ const bundle = (file, out, opts) =>
   })
 await bundle("widget", "earworm", {
   minify: true,
-  define: { HEAD: JSON.stringify(head), FACE: JSON.stringify(face) },
+  define: { VERSION: JSON.stringify(pkg.version), HEAD: JSON.stringify(head), FACE: JSON.stringify(face) },
 })
 await bundle("worker", "worker", {
   format: "esm",
@@ -35,6 +37,7 @@ await bundle("worker", "worker", {
 })
 await bundle("cli", "cli", {
   platform: "node",
+  define: { VERSION: JSON.stringify(pkg.version) },
   format: "esm",
   packages: "external",
   banner: { js: "#!/usr/bin/env node" },

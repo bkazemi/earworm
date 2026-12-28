@@ -1,3 +1,4 @@
+import pkg from "../package.json" with { type: "json" }
 import test from "node:test"
 import assert from "node:assert/strict"
 import { mkdirSync, readFileSync, writeFileSync, mkdtempSync, rmSync } from "node:fs"
@@ -60,6 +61,42 @@ test("complete rounds, including one and two moments", () => {
       }
     }
   }
+})
+
+test("skipped videos never cause adjacent repeats across rounds", () => {
+  for (const n of [3, 10]) {
+    const items = Array.from({ length: n }, (_, i) => ({ youtubeVideoId: String(i), startSeconds: 0 }))
+    const skip = new Set(["0"])
+    for (let seed = 0; seed < 100; seed++) {
+      let step = 0
+      let last
+      for (let round = 0; round < 6; round++) {
+        const seen = new Set()
+        for (let i = 0; i < n - 1; i++) {
+          const pick = draw(items, seed, step, skip)
+          assert.notEqual(pick.youtubeVideoId, last)
+          assert.ok(!skip.has(pick.youtubeVideoId))
+          last = pick.youtubeVideoId
+          seen.add(last)
+          step = pick.nextStep ?? step + 1
+        }
+        assert.equal(seen.size, n - 1)
+      }
+    }
+  }
+})
+
+test("skip both snippets of a failed video across shuffle rounds", () => {
+  const skip = new Set(["dQw4w9WgXcQ"])
+  let step = 0
+  for (let round = 0; round < 4; round++) {
+    const pick = draw(collection.moments, 23, step, skip)
+    assert.equal(pick.youtubeVideoId, id)
+    step = pick.nextStep ?? step + 1
+    assert.equal(Math.floor((step - 1) / 3), round)
+  }
+  skip.add(id)
+  assert.equal(draw(collection.moments, 23, step, skip), undefined)
 })
 
 async function serve(t, fn) {
@@ -140,6 +177,7 @@ test("static build, local Worker KV, pages and cross-origin widgets", async (t) 
   const run = (cmd) =>
     spawnSync(process.execPath, [resolve("dist/cli.js"), cmd], { cwd, encoding: "utf8" })
   writeFileSync(input, example)
+  assert.equal(run("--version").stdout.trim(), pkg.version)
   const index = join(cwd, "public/index.html")
   mkdirSync(join(cwd, "public"))
   writeFileSync(index, "Existing home page")
@@ -153,6 +191,7 @@ test("static build, local Worker KV, pages and cross-origin widgets", async (t) 
   const built = run("build")
   assert.equal(built.status, 0, built.stderr)
   const file = (name) => readFileSync(join(cwd, "public", name), "utf8")
+  assert.ok(file("badge.svg").includes(`<metadata>earworm ${pkg.version}</metadata>`))
   const json = file("music.json")
   assert.deepEqual(JSON.parse(json), collection)
   writeFileSync(input, "songs: [{youtube: bad}]")
@@ -264,12 +303,12 @@ test("static build, local Worker KV, pages and cross-origin widgets", async (t) 
           await click("Reopen earworm")
           assert.equal(await page.evaluate(() => player.state === 1), state === 1 || state === 3)
         }
+        await page.locator(".moving").first().waitFor({ state: "detached" })
+        assert.ok(await page.locator("#close svg").isVisible())
         assert.equal((await calls()).length, 2)
       }
       await page.evaluate(() => player.events.onAutoplayBlocked())
       await page.getByText("Press play in the video to start.").waitFor()
-      await page.evaluate(() => player.events.onError({ data: 101 }))
-      await page.getByText(/can’t play/).waitFor()
       for (let i = 0; i < 3; i++) await click("Another")
       await page.waitForFunction(() => calls.length === 5)
       const picks = (await calls()).slice(1)
@@ -284,6 +323,19 @@ test("static build, local Worker KV, pages and cross-origin widgets", async (t) 
           { videoId: "dQw4w9WgXcQ", startSeconds: 134 },
         ],
       )
+      const fail = () => page.evaluate(() => player.events.onError({ data: 101, target: player }))
+      const failed = picks.at(-1)
+      await fail()
+      await page.getByText(/can’t play/).waitFor()
+      await click("Another")
+      await page.waitForFunction(() => calls.length === 6)
+      assert.notEqual((await calls()).at(-1).videoId, failed.videoId)
+      await fail()
+      await click("Another")
+      await page.getByText(/No other videos/).waitFor()
+      assert.equal((await calls()).length, 6)
+      await click("Again")
+      await page.waitForFunction(() => calls.length === 7)
     }
     await page.goto(host + (base === site ? "static" : "worker"))
     await page.addStyleTag({ content: "body{width:190px}" })
@@ -297,10 +349,38 @@ test("static build, local Worker KV, pages and cross-origin widgets", async (t) 
     await page.goBack()
     await page.getByRole("button", { name: "Play an earworm" }).waitFor()
   }
-  await page.emulateMedia({ colorScheme: "dark" })
+  await page.emulateMedia({ colorScheme: "dark", reducedMotion: "reduce" })
+  await page.goto(host + "static")
+  await page.locator(".play").dblclick({ position: { x: 35, y: 30 } })
+  await page.locator("h2").waitFor()
+  assert.equal(page.url(), host + "static")
+  await page.getByRole("link", { name: "earworm" }).click()
+  await page.waitForURL(site)
+  await page.mouse.move(0, 0)
   await page.goto(host + "worker")
-  const logo = page.locator(".play img")
-  assert.equal(await logo.evaluate((img) => getComputedStyle(img).mixBlendMode), "multiply")
+  await page.locator(`[data-earworm-version="${pkg.version}"]`).waitFor()
+  assert.equal(
+    await page.locator(".play").evaluate((el) => getComputedStyle(el).backgroundColor),
+    "rgb(255, 255, 255)",
+  )
+  const logo = page.locator(".play .ear")
+  const earMask = (el) => getComputedStyle(el).maskImage
+  const mask = await logo.evaluate(earMask)
+  assert.match(mask, /image\/png/)
+  assert.equal(await page.locator("header .ear").evaluate(earMask), mask)
+  await page.emulateMedia({ forcedColors: "active" })
+  assert.ok(await logo.evaluate((el) =>
+    getComputedStyle(el).backgroundColor !== getComputedStyle(el.parentElement).backgroundColor,
+  ))
+  await page.emulateMedia({ forcedColors: "none" })
+  const label = page.locator(".play span")
+  assert.equal(await label.isVisible(), false)
+  await page.keyboard.press("Tab")
+  assert.equal(await label.isVisible(), true)
+  await page.keyboard.press("Tab")
+  assert.equal(await label.isVisible(), false)
+  await logo.hover()
+  assert.equal(await label.isVisible(), true)
 
   const collapsed = Promise.withResolvers()
   await page.route(worker + "random?*", async (route) => {

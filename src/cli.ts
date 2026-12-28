@@ -13,6 +13,7 @@ import { dirname, join } from "node:path"
 import { normalize } from "./input.ts"
 import { page } from "./shared.ts"
 
+declare const VERSION: string
 const asset = (name: string) => new URL(name, import.meta.url)
 const config = ".earworm/wrangler.json"
 function wrangler(...args: string[]) {
@@ -33,6 +34,7 @@ function readSettings() {
 
 function main() {
   const command = process.argv[2]
+  if (command === "--version") return console.log(VERSION)
   if (command === "deploy") {
     mkdirSync(".earworm", { recursive: true })
     if (!existsSync(config)) {
@@ -70,7 +72,7 @@ function main() {
     return
   }
   if (command !== "build" && command !== "publish")
-    throw Error("Usage: earworm build | deploy | publish")
+    throw Error("Usage: earworm build | deploy | publish | --version")
   const data = normalize(readFileSync("earworm.yaml", "utf8"))
   const json = JSON.stringify(data)
   if (command === "publish") {

@@ -38,7 +38,10 @@ export default {
       )
       const step = Number(url.searchParams.get("step"))
       if (seed !== seed >>> 0 || step !== step >>> 0) return reply("Invalid draw", undefined, 400)
-      return Response.json(draw(data.moments, seed, step), { headers })
+      const skip = new Set(url.searchParams.getAll("skip"))
+      const pick = draw(data.moments, seed, step, skip)
+      if (!pick) return reply("No playable moments", undefined, 404)
+      return Response.json(pick, { headers })
     } catch (error) {
       console.error(error)
       return reply("Collection unavailable", undefined, 503)

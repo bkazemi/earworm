@@ -1,6 +1,6 @@
-import { draw, type Moment, type Collection } from "./shared.ts"
+import { draw, type PickedMoment, type Collection } from "./shared.ts"
 
-declare const HEAD: string, FACE: string
+declare const HEAD: string, FACE: string, VERSION: string
 interface Player {
   loadVideoById(args: { videoId: string; startSeconds: number; endSeconds?: number }): void
   pauseVideo(): void
@@ -20,6 +20,7 @@ const base = new URL(".", script.src)
 const source = script.dataset.src && new URL(script.dataset.src, document.baseURI)
 const host = document.createElement("div")
 host.style.display = "block"
+host.dataset.earwormVersion = VERSION
 if (script.parentElement === document.head) document.body.append(host)
 else script.after(host)
 const root = host.attachShadow({ mode: "open" })
@@ -29,31 +30,72 @@ if (!document.getElementById("earworm-font")) {
   font.textContent = FACE
   document.head.append(font)
 }
+const triangle =
+  '<svg viewBox="0 0 16 16" aria-hidden="true"><path d="M3 1L15 8 3 15Z" fill="currentColor"/></svg>'
 root.innerHTML = `<style>
 :host{all:initial;display:block;color-scheme:light dark}
-section{--ink:#252722;--paper:#faf6eb;--pop:#ffad79;--dim:#625e54;
+section{--ink:#252722;--paper:#faf6eb;--dim:#625e54;
   color:var(--ink);font:16px/1.5 system-ui,sans-serif;max-width:640px;overflow-wrap:anywhere}
-@media(prefers-color-scheme:dark){section{--ink:#faf6eb;--paper:#20211e;--dim:#cec7bb}
-a img{filter:invert(1);mix-blend-mode:screen}}
+@media(prefers-color-scheme:dark){section{--ink:#faf6eb;--paper:#20211e;--dim:#cec7bb}}
 [hidden]{display:none!important}
 button,a,h1,h2{font-family:EarwormNunito,system-ui,sans-serif;font-weight:700}
 a{display:inline-flex;align-items:center;text-decoration:none;color:inherit;gap:4px;font-size:19px}
-a:hover{text-decoration:underline}img{width:32px;mix-blend-mode:multiply}
+a:hover{text-decoration:underline}
+.ear{width:32px;aspect-ratio:1;background:currentColor;
+  mask:linear-gradient(white,white),url(${HEAD}) center/contain luminance;
+  mask-composite:exclude}
+@media(forced-colors:active){.ear{background:CanvasText}}
 button{font-size:16px;border:1.5px solid var(--ink);border-radius:40px;background:var(--paper);
   padding:10px 18px;color:inherit;cursor:pointer;min-height:44px}
-button:hover{box-shadow:0 3px var(--ink);transform:translateY(-2px)}
+button:hover{box-shadow:0 3px var(--ink)}
 button:disabled{opacity:.6;cursor:wait}
-.play,#next{background:var(--pop);color:#242520}
+.play,#close{-webkit-tap-highlight-color:transparent}
+.play,#next{background:white;color:#252722;border-color:#252722}
 .play{display:inline-flex;align-items:center;gap:6px;padding:6px 16px 6px 9px;font-size:18px;color-scheme:light}
-svg{width:16px;margin-left:6px}
+svg{width:16px}
+.page .play svg{margin-left:6px}
+#close{display:grid;place-items:center;width:44px;padding:0}
+#close svg{transform:rotate(-90deg)}
+section:not(.page) #intro{width:180px;max-width:100%}
+.play span{max-width:0;overflow:hidden;white-space:nowrap;opacity:0}
+.play:focus-visible span{max-width:5em;opacity:1}
+@media(hover:hover){.play:hover span{max-width:5em;opacity:1}}
+section:not(.page) .panel{position:relative;isolation:isolate;background:none}
+section:not(.page) .panel::before{
+  content:"";position:absolute;inset:0;z-index:-1;border:1.5px solid var(--ink);
+  border-radius:18px;background:var(--paper);pointer-events:none}
+@media(prefers-reduced-motion:no-preference){
+  .play span{transition:max-width 150ms,opacity 150ms}
+  section:not(.page){position:relative;display:grid;grid-template-columns:minmax(0,1fr);align-items:start}
+  section:not(.page)>div{grid-area:1/1}
+  section>.moving{position:absolute;top:0;left:0;pointer-events:none;z-index:1}
+  section:has(>.moving) :is(button,a) :is(svg,.ear){visibility:hidden}
+  section:not(.page) .panel{
+    box-sizing:border-box;interpolate-size:allow-keywords;clip-path:inset(0 round 18px);
+    transition:height 200ms ease-out,clip-path 200ms ease-out,display 200ms allow-discrete}
+  .panel::before{transition:all 200ms ease-out}
+  section:not(.page) .panel>*{transition:opacity 70ms 150ms}
+  section:not(.page) .panel[hidden]{
+    height:46px;pointer-events:none;clip-path:inset(0 var(--cut) 0 0 round 23px)}
+  section:not(.page) .panel[hidden]::before{
+    right:var(--cut);border-radius:23px;background:white;border-color:#252722}
+  section:not(.page) .panel[hidden]>*{opacity:0;transition:opacity 45ms}
+  @starting-style{
+    section:not(.page) .panel:not([hidden]){height:46px;clip-path:inset(0 var(--cut) 0 0 round 23px)}
+    section:not(.page) .panel:not([hidden])::before{
+      right:var(--cut);border-radius:23px;background:white;border-color:#252722}
+    section:not(.page) .panel:not([hidden])>*{opacity:0}
+  }
+}
 .page{text-align:center}
-.page a{font-size:28px}.page a img{width:48px}
+.page a{font-size:28px}.page a .ear{width:48px}
 h1{font-size:clamp(36px,7vw,66px);line-height:1.08;letter-spacing:-.04em;margin:28px 0 34px}
 .page .play{padding:16px 32px;font-size:21px;box-shadow:0 4px var(--ink)}
 .panel{background:var(--paper);border-radius:18px;padding:14px}
 header,footer{display:flex;align-items:center;justify-content:space-between;gap:10px;flex-wrap:wrap}
 .page header,.page footer{justify-content:center}
 #screen{margin:16px auto 0}
+section:not(.page) #screen:empty{width:100%;aspect-ratio:16/9;min-height:200px}
 iframe{display:block;width:100%;height:auto;min-width:200px;aspect-ratio:16/9;min-height:200px;border:0;border-radius:8px}
 h2{font-size:22px;margin:16px 0 0}
 p{margin:6px 0;color:var(--dim)}
@@ -61,10 +103,10 @@ footer{margin-top:18px;justify-content:flex-start}
 </style>
 <section>
 <div id="intro"><div id="heading"></div>
-<button class="play" aria-label="Play an earworm">${standalone ? "Play an earworm" : '<img alt="" src="' + HEAD + '">earworm'}
-<svg viewBox="0 0 16 16" aria-hidden="true"><path d="M3 1L15 8 3 15Z" fill="currentColor"/></svg></button></div>
+<button class="play" aria-label="Play an earworm">${standalone ? "Play an earworm" : '<i class="ear"></i><span>earworm</span>'}
+${triangle}</button></div>
 <div class="panel" hidden>
-<header><a><img src="${HEAD}" alt="">earworm</a><button id="close">Collapse</button></header>
+<header><a><i class="ear"></i>earworm</a><button id="close" aria-label="Collapse" title="Collapse">${triangle}</button></header>
 <div id="screen"></div>
 <div aria-live="polite"><h2></h2><p id="note"></p><p id="status"></p></div>
 <footer><button id="again">Again</button><button id="next">Another</button></footer>
@@ -80,36 +122,45 @@ const play = get(".play"),
   status = get("#status")
 const again = root.querySelector<HTMLButtonElement>("#again")!
 const next = root.querySelector<HTMLButtonElement>("#next")!
-root.querySelector("a")!.href = base.href
+const link = root.querySelector("a")!
+link.href = base.href
+// The header link opens under the pointer after the first click on the pill.
+link.onclick = (event) => event.detail < 2
 if (standalone) {
   get("section").className = "page"
-  get("#heading").append(get("a").cloneNode(true))
+  get("#heading").append(link.cloneNode(true))
   const name = document.createElement("h1")
   name.textContent = document.title === "earworm" ? "What’s on repeat?" : document.title
   get("#heading").append(name)
   close.hidden = true
 }
 const seed = crypto.getRandomValues(new Uint32Array(1))[0]
+const skip = new Set<string>()
 let step = 0
 let data: Collection | undefined
-let current: Moment | undefined
+let current: PickedMoment | undefined
 let player: Player | undefined
 let resume = false
 let pending = false
 
+function showTitle(moment: PickedMoment, fallback: string) {
+  title.textContent = [moment.title || fallback, moment.artist].filter(Boolean).join(" · ")
+}
+
 async function select() {
   const url = new URL("random", base)
   url.search = new URLSearchParams({ seed: String(seed), step: String(step) }).toString()
-  if (source && data?.moments.length) return draw(data.moments, seed, step)
+  for (const id of skip) url.searchParams.append("skip", id)
+  if (source && data?.moments.length) return draw(data.moments, seed, step, skip)
   const response = await fetch(source || url, {
     cache: "no-store",
     signal: AbortSignal.timeout(12000),
   })
   if (!source && response.status === 404) return
   if (!response.ok) throw Error()
-  if (!source) return (await response.json()) as Moment
+  if (!source) return (await response.json()) as PickedMoment
   data = (await response.json()) as Collection
-  return draw(data.moments, seed, step)
+  return draw(data.moments, seed, step, skip)
 }
 
 function createPlayer(): Promise<Player> {
@@ -153,12 +204,8 @@ function createPlayer(): Promise<Player> {
               return
             }
             if (data === 1 && current) {
-              title.textContent = [
-                current.title || target.getVideoData?.().title || "Now playing",
-                current.artist,
-              ]
-                .filter(Boolean)
-                .join(" · ")
+              skip.delete(current.youtubeVideoId)
+              showTitle(current, target.getVideoData?.().title || "Now playing")
               note.textContent = current.note || ""
               status.textContent = ""
             }
@@ -167,7 +214,11 @@ function createPlayer(): Promise<Player> {
           onAutoplayBlocked: () => {
             status.textContent = "Press play in the video to start."
           },
-          onError: ({ data }: { data: number }) => {
+          onError: ({ data, target }: { data: number; target: Player }) => {
+            if (!current) return
+            if ([100, 101, 150].includes(data)) skip.add(current.youtubeVideoId)
+            showTitle(current, target.getVideoData?.().title || "Video unavailable")
+            note.textContent = ""
             status.textContent =
               data === 153
                 ? "YouTube couldn’t identify this site. Open the collection using the earworm link."
@@ -190,11 +241,14 @@ async function load(replay = false) {
     if (!replay) {
       const moment = await select()
       if (!moment) {
-        status.textContent = "No moments yet. Try again later."
+        if (skip.size && current) {
+          showTitle(current, player?.getVideoData?.().title || "Video unavailable")
+          status.textContent = "No other videos available. Try Again or reload the page."
+        } else status.textContent = "No moments yet. Try again later."
         return
       }
       current = moment
-      step++
+      step = moment.nextStep ?? step + 1
     }
     player ??= await createPlayer()
     if (panel.hidden) {
@@ -202,7 +256,7 @@ async function load(replay = false) {
       return
     }
     const { youtubeVideoId, startSeconds, endSeconds } = current!
-    status.textContent = "If playback doesn’t start, press play in the video."
+    status.textContent = ""
     player.loadVideoById({
       videoId: youtubeVideoId,
       startSeconds,
@@ -222,10 +276,44 @@ document.addEventListener("visibilitychange", () => {
   if (document.hidden) player?.pauseVideo()
 })
 
+function measurePill() {
+  panel.style.setProperty("--cut", `calc(100% - ${play.offsetWidth}px)`)
+}
+
 function showPanel(open: boolean) {
+  const section = get("section")
+  const from = open ? play : close
+  const to = open ? close : play
+  const animate = !standalone && !matchMedia("(prefers-reduced-motion: reduce)").matches
+  const icons = animate ? [
+    [from.querySelector("svg")!, to.querySelector("svg")!],
+    [get(open ? ".play .ear" : "header .ear"), get(open ? "header .ear" : ".play .ear")],
+  ] : []
+  const starts = icons.map(([icon]) => icon.getBoundingClientRect())
+  if (open) measurePill()
   panel.hidden = !open
   intro.hidden = open
   host.style.width = open ? "min(100%, 640px)" : ""
+  if (!open) {
+    play.focus()
+    for (const animation of play.getAnimations({ subtree: true })) animation.finish()
+    measurePill()
+  }
+  if (!animate) return
+
+  const origin = section.getBoundingClientRect()
+  const frame = (rect: DOMRect, icon: Element) => ({
+    transform: `translate(${rect.x - origin.x}px,${rect.y - origin.y}px) rotate(${icon.matches("#close svg") ? -90 : 0}deg)`,
+    color: getComputedStyle(icon).color,
+  })
+  section.querySelectorAll(".moving").forEach((el) => el.remove())
+  icons.forEach(([icon, target], i) => {
+    const moving = section.appendChild(icon.cloneNode(true) as Element)
+    moving.classList.add("moving")
+    moving.animate([frame(starts[i], icon), frame(target.getBoundingClientRect(), target)], {
+      duration: 200, easing: "ease-out",
+    }).onfinish = () => moving.remove()
+  })
 }
 
 close.onclick = () => {
@@ -233,7 +321,6 @@ close.onclick = () => {
   player?.pauseVideo()
   showPanel(false)
   play.setAttribute("aria-label", "Reopen earworm")
-  play.focus()
 }
 let opened = false
 play.onclick = () => {

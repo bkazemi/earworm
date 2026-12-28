@@ -11,11 +11,18 @@ export interface Collection {
   moments: Moment[]
 }
 
-// Reconstruct a round from two browser-held numbers so KV stays read-only.
-export function draw(moments: Moment[], seed: number, step: number) {
+export type PickedMoment = Moment & { nextStep?: number }
+
+export function draw(
+  moments: Moment[],
+  seed: number,
+  step: number,
+  skip = new Set<string>(),
+): PickedMoment | undefined {
   const n = moments.length
-  if (n < 2) return moments[0]
-  if (n === 2) return moments[(seed + step) % 2]
+  const playable = (m: Moment) => !skip.has(m.youtubeVideoId)
+  const count = skip.size ? moments.filter(playable).length : n
+  if (!count) return
   function shuffle(round: number) {
     let state = seed + Math.imul(round, 0x9e3779b9)
     const items = moments.slice()
@@ -29,13 +36,26 @@ export function draw(moments: Moment[], seed: number, step: number) {
     }
     return items
   }
-  const round = Math.floor(step / n)
-  const items = shuffle(round)
-  // Swapping only the first two always preserves the previous round's last.
-  if (round && items[0] === shuffle(round - 1)[n - 1]) {
-    ;[items[0], items[1]] = [items[1], items[0]]
+  // Check the rest of this round and at most one full round.
+  for (let pos = step; ; ) {
+    // With two playable moments, a fixed order is the only way to alternate.
+    const round = count > 2 ? Math.floor(pos / n) : 0
+    const items = shuffle(round)
+    // shortcut: a mid-round skip can drop a moment, track played moments if this matters.
+    if (round) {
+      const first = items.findIndex(playable)
+      if (items[first] === shuffle(round - 1).reverse().find(playable)) {
+        const second = items.findIndex((m, i) => i > first && playable(m))
+        ;[items[first], items[second]] = [items[second], items[first]]
+      }
+    }
+    const start = pos % n
+    for (let i = start; i < n; i++, pos++) {
+      const moment = items[i]
+      if (playable(moment))
+        return pos === step ? moment : { ...moment, nextStep: pos + 1 }
+    }
   }
-  return items[step % n]
 }
 
 export function page(name: string | undefined, worker = false) {

@@ -2,6 +2,8 @@
 
 Share the part that stuck with you. One collection, a standalone page, an inline YouTube player and a linked SVG badge. Mystery mode shuffles individual moments. Again replays the current one. Another picks the next one.
 
+If YouTube reports a missing video or blocks embedded playback, **Another** skips all moments from that video until reload. **Again** retries it. A successful retry puts it back in the shuffle.
+
 ## From a checkout
 
 Use Node 22.18+ and npm. The provisional package name is `earworm-embed`. The unrelated npm package `earworm` belongs to someone else. Run the local CLI below.
@@ -11,6 +13,8 @@ npm ci
 npm run build
 cp example.yaml earworm.yaml   # first time only
 ```
+
+Check the installed version with `earworm --version` or `node dist/cli.js --version` from a checkout. The widget host exposes `data-earworm-version`, and the badge SVG includes the version in `<metadata>`.
 
 Edit `earworm.yaml` in a private working directory. Keep it, credentials, and `.earworm/` off public hosts and out of source control. The CLI reads the current directory. To install elsewhere, run `npm pack` here and install the resulting tarball with npm in your private project. There you can use `./node_modules/.bin/earworm` in place of `node dist/cli.js`.
 
