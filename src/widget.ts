@@ -72,7 +72,8 @@ section:not(.page) .panel::before{
   section>.moving{position:absolute;top:0;left:0;pointer-events:none;z-index:1}
   section:has(>.moving) :is(button,a) :is(svg,.ear){visibility:hidden}
   section:not(.page) .panel{
-    box-sizing:border-box;interpolate-size:allow-keywords;clip-path:inset(0 round 18px);
+    /* 1px of slack keeps fractional sizes from shaving the border. */
+    box-sizing:border-box;interpolate-size:allow-keywords;clip-path:inset(-1px round 19px);
     transition:height 200ms ease-out,clip-path 200ms ease-out,display 200ms allow-discrete}
   .panel::before{transition:all 200ms ease-out}
   section:not(.page) .panel>*{transition:opacity 70ms 150ms}
