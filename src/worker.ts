@@ -16,7 +16,7 @@ export default {
   async fetch(request: Request, env: Env) {
     if (request.method !== "GET") return reply("Read only", undefined, 405)
     const url = new URL(request.url)
-    const base = "/" + env.SLUG
+    const base = env.SLUG && "/" + env.SLUG
     if (url.pathname === base) return Response.redirect(url.origin + base + "/", 302)
     switch (url.pathname) {
       case base + "/embed.js":

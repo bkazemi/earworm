@@ -38,13 +38,13 @@ function main() {
   if (command === "deploy") {
     mkdirSync(".earworm", { recursive: true })
     if (!existsSync(config)) {
-      const slug = process.env.EARWORM_SLUG ?? "music"
-      if (!/^[a-z][a-z0-9-]{0,39}$/.test(slug)) throw Error("Invalid EARWORM_SLUG")
+      const slug = process.env.EARWORM_SLUG ?? ""
+      if (slug && !/^[a-z][a-z0-9-]{0,39}$/.test(slug)) throw Error("Invalid EARWORM_SLUG")
       writeFileSync(
         config,
         JSON.stringify(
           {
-            name: "earworm-" + slug,
+            name: slug ? "earworm-" + slug : "earworm",
             main: "worker.js",
             compatibility_date: "2026-07-01",
             workers_dev: true,
@@ -68,7 +68,7 @@ function main() {
         "--update-config",
       )
     wrangler("deploy")
-    console.log("Collection path /" + settings.vars.SLUG + "/")
+    console.log("Collection path /" + (settings.vars.SLUG && settings.vars.SLUG + "/"))
     return
   }
   if (command !== "build" && command !== "publish")

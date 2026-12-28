@@ -62,21 +62,29 @@ If you embed the player on another domain, use absolute URLs for both attributes
 
 ### Cloudflare Worker
 
-The slug defaults to `music`. Using `ben` creates a Worker and KV namespace named `earworm-ben` and serves the collection at `/ben/`.
+This creates a Worker and KV namespace named `earworm` and serves the collection at the root of the Worker's address.
 
 ```sh
 npx wrangler login
-EARWORM_SLUG=ben npx @bkazemi/earworm deploy
+npx @bkazemi/earworm deploy
 npx @bkazemi/earworm publish
 ```
 
-Keep `.earworm/wrangler.json` for future updates. After editing the collection, run `npx @bkazemi/earworm publish`. To update earworm itself, run `npx @bkazemi/earworm@latest deploy`. If you set `EARWORM_SLUG` again, it must match the saved slug.
+Keep `.earworm/wrangler.json` for future updates. After editing the collection, run `npx @bkazemi/earworm publish`. To update earworm itself, run `npx @bkazemi/earworm@latest deploy`.
 
-Use the Worker URL printed by Wrangler and the collection path printed by earworm.
+Use the Worker URL printed by Wrangler.
 
 ```html
-<script src="https://earworm-ben.example.workers.dev/ben/embed.js" defer></script>
+<script src="https://earworm.example.workers.dev/embed.js" defer></script>
 ```
+
+To use your own domain on Cloudflare, add it to `.earworm/wrangler.json` and deploy again.
+
+```json
+"routes": [{ "pattern": "earworm.example.org", "custom_domain": true }]
+```
+
+To serve the collection under a path, set a slug on the first deploy. `EARWORM_SLUG=ben` names the Worker `earworm-ben` and serves the collection at `/ben/`.
 
 ### Link with a badge
 

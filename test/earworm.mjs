@@ -113,7 +113,7 @@ test("first deploy creates KV and uploads a Worker, then publish writes to KV", 
   const namespace = "a".repeat(32)
   const account = "b".repeat(32)
   const prefix = `/accounts/${account}`
-  const script = prefix + "/workers/scripts/earworm-ben"
+  const script = prefix + "/workers/scripts/earworm"
   let upload
   const writes = []
   const api = await serve(t, async (req, res) => {
@@ -122,7 +122,7 @@ test("first deploy creates KV and uploads a Worker, then publish writes to KV", 
     req.setEncoding("utf8")
     for await (const chunk of req) body += chunk
     res.setHeader("Content-Type", "application/json")
-    if (path === prefix + "/workers/services/earworm-ben") {
+    if (path === prefix + "/workers/services/earworm") {
       const errors = [{ code: 10090, message: "Worker not found" }]
       return res.writeHead(404).end(JSON.stringify({ success: false, errors }))
     }
@@ -132,11 +132,11 @@ test("first deploy creates KV and uploads a Worker, then publish writes to KV", 
     if (path === script + "/deployments") result = { deployments: [] }
     if (path === script + "/secrets") result = []
     if (path === prefix + "/workers/subdomain") result = { subdomain: "test" }
-    if (path === prefix + "/workers/workers/earworm-ben")
+    if (path === prefix + "/workers/workers/earworm")
       result = { subdomain: { enabled: true, previews_enabled: true } }
     if (req.method === "PUT" && path === script) {
       upload = new Response(body, { headers: { "Content-Type": req.headers["content-type"] } })
-      result = { id: "earworm-ben", deployment_id: "test", startup_time_ms: 1 }
+      result = { id: "earworm", deployment_id: "test", startup_time_ms: 1 }
     } else if (req.method === "PUT") writes.push({ path: req.url, body })
     res.end(JSON.stringify({ success: true, result, errors: [], messages: [] }))
   })
@@ -153,7 +153,7 @@ test("first deploy creates KV and uploads a Worker, then publish writes to KV", 
         WRANGLER_SEND_METRICS: "false",
       },
     })
-  await run("deploy", "ben")
+  assert.match((await run("deploy")).stdout, /Collection path \/\n/)
   const settings = JSON.parse(readFileSync(join(cwd, ".earworm/wrangler.json"), "utf8"))
   assert.deepEqual(settings.kv_namespaces, [{ binding: "COLLECTION", id: namespace }])
   assert.ok(upload)
@@ -163,11 +163,23 @@ test("first deploy creates KV and uploads a Worker, then publish writes to KV", 
   assert.match(await form.get(metadata.main_module).text(), /Collection unavailable/)
   for (const command of ["deploy", "publish"])
     await assert.rejects(run(command, "other"), /EARWORM_SLUG does not match/)
-  await run("publish", "ben")
+  await run("publish")
   assert.deepEqual(writes, [{
     path: `${prefix}/storage/kv/namespaces/${namespace}/values/collection`,
     body: JSON.stringify(collection),
   }])
+})
+
+test("Worker serves the collection at the root or under a slug", async () => {
+  const { default: worker } = await import("../dist/worker.js")
+  const COLLECTION = { get: async () => collection }
+  for (const [SLUG, base] of [["", ""], ["ben", "/ben"]]) {
+    const status = async (path) =>
+      (await worker.fetch(new Request("https://example.org" + path), { SLUG, COLLECTION })).status
+    for (const path of ["/", "/embed.js", "/badge.svg", "/random"])
+      assert.equal(await status(base + path), 200)
+    assert.equal(await status("/other/"), 404)
+  }
 })
 
 test("static build, local Worker KV, pages and cross-origin widgets", async (t) => {
@@ -267,7 +279,9 @@ test("static build, local Worker KV, pages and cross-origin widgets", async (t) 
       getVideoData(){return {title:"Fallback"}}
       pauseVideo(){this.change(2)}
       playVideo(){this.change(1)}
-      loadVideoById(args){calls.push(args);this.playVideo()}
+      getCurrentTime(){return this.time}
+      seekTo(time){this.time=time}
+      loadVideoById(args){calls.push(args);this.time=0;this.playVideo()}
     }}}`,
     }),
   )
@@ -294,6 +308,10 @@ test("static build, local Worker KV, pages and cross-origin widgets", async (t) 
       await click("Again")
       const [first, replay] = await calls()
       assert.deepEqual(first, replay)
+      // The simulated player ignores startSeconds. A first play or a replay corrects it, a manual seek doesn't.
+      assert.equal(await page.evaluate(() => player.time), first.startSeconds)
+      assert.equal(await page.evaluate(() => (player.seekTo(0), player.playVideo(), player.time)), 0)
+      assert.equal(await page.evaluate(() => (player.change(0), player.playVideo(), player.time)), first.startSeconds)
       if (inline) {
         assert.equal((await page.locator("iframe").boundingBox()).width, 612)
         for (const state of [1, 3, 2, 0]) {
@@ -441,7 +459,7 @@ test("static build, local Worker KV, pages and cross-origin widgets", async (t) 
   await page.getByText("Fallback").waitFor()
   assert.equal(await page.locator("#next").isHidden(), true)
   await page.evaluate(() => player.change(0))
-  await page.getByText("Play it again.", { exact: true }).waitFor()
+  assert.equal(await page.locator("#status").textContent(), "")
   await click("Again")
   assert.equal((await calls()).length, 2)
 

@@ -5,6 +5,8 @@ interface Player {
   loadVideoById(args: { videoId: string; startSeconds: number; endSeconds?: number }): void
   pauseVideo(): void
   playVideo(): void
+  seekTo(seconds: number, allowSeekAhead: boolean): void
+  getCurrentTime(): number
   getPlayerState(): number
   getVideoData(): { title?: string }
   destroy(): void
@@ -53,7 +55,6 @@ button:disabled{opacity:.6;cursor:wait}
 .play,#next{background:white;color:#252722;border-color:#252722}
 .play{display:inline-flex;align-items:center;gap:6px;padding:6px 16px 6px 9px;font-size:18px;color-scheme:light}
 svg{width:16px}
-.page .play svg{margin-left:6px}
 #close{display:grid;place-items:center;width:44px;padding:0}
 #close svg{transform:rotate(-90deg)}
 section:not(.page) #intro{width:180px;max-width:100%}
@@ -88,9 +89,14 @@ section:not(.page) .panel::before{
   }
 }
 .page{text-align:center}
-.page a{font-size:28px}.page a .ear{width:48px}
-h1{font-size:clamp(36px,7vw,66px);line-height:1.08;letter-spacing:-.04em;margin:28px 0 34px}
-.page .play{padding:16px 32px;font-size:21px;box-shadow:0 4px var(--ink)}
+/* The ear image has blank space on its left. Trimming it centers the visible logo. */
+.page a{font-size:28px}.page a .ear{width:48px;margin-left:-6px}
+h1{font-size:clamp(36px,7vw,66px);line-height:1.08;letter-spacing:-.04em;margin:0 0 34px}
+/* The badge, enlarged. */
+.page .play{font-size:clamp(30px,10vw,44px);gap:.06em;padding:.24em .55em .24em .41em;border-radius:2em;box-shadow:0 4px var(--ink)}
+.page .play .ear{width:1.65em}
+.page .play span{max-width:none;opacity:1}
+.page .play svg{width:.7em;margin-left:.45em;color:#bd4925}
 .panel{background:var(--paper);border-radius:18px;padding:14px}
 header,footer{display:flex;align-items:center;justify-content:space-between;gap:10px;flex-wrap:wrap}
 .page header,.page footer{justify-content:center}
@@ -103,7 +109,7 @@ footer{margin-top:18px;justify-content:flex-start}
 </style>
 <section>
 <div id="intro"><div id="heading"></div>
-<button class="play" aria-label="Play an earworm">${standalone ? "Play an earworm" : '<i class="ear"></i><span>earworm</span>'}
+<button class="play" aria-label="Play an earworm"><i class="ear"></i><span>earworm</span>
 ${triangle}</button></div>
 <div class="panel" hidden>
 <header><a><i class="ear"></i>earworm</a><button id="close" aria-label="Collapse" title="Collapse">${triangle}</button></header>
@@ -128,10 +134,11 @@ link.href = base.href
 link.onclick = (event) => event.detail < 2
 if (standalone) {
   get("section").className = "page"
-  get("#heading").append(link.cloneNode(true))
-  const name = document.createElement("h1")
-  name.textContent = document.title === "earworm" ? "What’s on repeat?" : document.title
-  get("#heading").append(name)
+  if (document.title !== "earworm") {
+    const name = document.createElement("h1")
+    name.textContent = document.title
+    get("#heading").append(name)
+  }
   close.hidden = true
 }
 const seed = crypto.getRandomValues(new Uint32Array(1))[0]
@@ -142,6 +149,7 @@ let current: PickedMoment | undefined
 let player: Player | undefined
 let resume = false
 let pending = false
+let starting = false
 
 function showTitle(moment: PickedMoment, fallback: string) {
   title.textContent = [moment.title || fallback, moment.artist].filter(Boolean).join(" · ")
@@ -204,13 +212,16 @@ function createPlayer(): Promise<Player> {
               return
             }
             if (data === 1 && current) {
+              // YouTube's replay button, and sometimes a first play, starts at the beginning of the video.
+              if (starting && target.getCurrentTime() < Math.min(5, current.startSeconds))
+                target.seekTo(current.startSeconds, true)
+              starting = false
               skip.delete(current.youtubeVideoId)
               showTitle(current, target.getVideoData?.().title || "Now playing")
               note.textContent = current.note || ""
               status.textContent = ""
             }
-            if (data === 0)
-              status.textContent = current?.onlyMoment ? "Play it again." : "Play it again or try another."
+            if (data === 0) starting = true
           },
           onAutoplayBlocked: () => {
             status.textContent = "Press play in the video to start."
@@ -260,6 +271,7 @@ async function load(replay = false) {
     }
     const { youtubeVideoId, startSeconds, endSeconds } = current!
     status.textContent = ""
+    starting = true
     player.loadVideoById({
       videoId: youtubeVideoId,
       startSeconds,
