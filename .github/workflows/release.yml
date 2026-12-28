@@ -24,6 +24,3 @@ jobs:
       - run: npx playwright install --with-deps chromium
       - run: npm test
       - run: npm publish
-        env:
-          # Only the first release needs this: npm requires the package to exist before trusted publishing.
-          NODE_AUTH_TOKEN: ${{ secrets.NPM_TOKEN }}
