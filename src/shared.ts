@@ -6,6 +6,7 @@ export interface Moment {
   artist?: string
   note?: string
 }
+
 export interface Collection {
   name?: string
   moments: Moment[]
@@ -22,38 +23,59 @@ export function draw(
   const n = moments.length
   const playable = (m: Moment) => !skip.has(m.youtubeVideoId)
   const count = skip.size ? moments.filter(playable).length : n
+
   if (!count) return
+
   function shuffle(round: number) {
     let state = seed + Math.imul(round, 0x9e3779b9)
     const items = moments.slice()
+
     for (let i = n - 1; i > 0; i--) {
       // Mulberry32
       let x = (state += 0x6d2b79f5)
+
       x = Math.imul(x ^ (x >>> 15), x | 1)
       x ^= x + Math.imul(x ^ (x >>> 7), x | 61)
+
       const j = ((x ^ (x >>> 14)) >>> 0) % (i + 1)
+
       ;[items[i], items[j]] = [items[j], items[i]]
     }
+
     return items
   }
+
   // Check the rest of this round and at most one full round.
-  for (let pos = step; ; ) {
+  for (let pos = step; ;) {
     // With two playable moments, a fixed order is the only way to alternate.
     const round = count > 2 ? Math.floor(pos / n) : 0
     const items = shuffle(round)
+
     // shortcut: a mid-round skip can drop a moment, track played moments if this matters.
     if (round) {
       const first = items.findIndex(playable)
-      if (items[first] === shuffle(round - 1).reverse().find(playable)) {
+
+      if (
+        items[first] ===
+        shuffle(round - 1)
+          .reverse()
+          .find(playable)
+      ) {
         const second = items.findIndex((m, i) => i > first && playable(m))
+
         ;[items[first], items[second]] = [items[second], items[first]]
       }
     }
+
     const start = pos % n
+
     for (let i = start; i < n; i++, pos++) {
       const moment = items[i]
+
       if (!playable(moment)) continue
+
       const pick = count === 1 ? { ...moment, onlyMoment: true } : moment
+
       return pos === step ? pick : { ...pick, nextStep: pos + 1 }
     }
   }
@@ -64,6 +86,7 @@ export function page(name: string | undefined, worker = false) {
     .replaceAll("&", "&amp;")
     .replaceAll("<", "&lt;")
     .replaceAll(">", "&gt;")
+
   return `<!doctype html><html lang="en"><meta charset="utf-8">
 <meta name="viewport" content="width=device-width,initial-scale=1">
 <meta name="referrer" content="strict-origin-when-cross-origin">

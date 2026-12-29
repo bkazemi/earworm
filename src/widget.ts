@@ -1,6 +1,7 @@
 import { draw, type PickedMoment, type Collection } from "./shared.ts"
 
 declare const HEAD: string, FACE: string, VERSION: string
+
 interface Player {
   loadVideoById(args: { videoId: string; startSeconds: number; endSeconds?: number }): void
   pauseVideo(): void
@@ -11,6 +12,7 @@ interface Player {
   getVideoData(): { title?: string }
   destroy(): void
 }
+
 declare global {
   interface Window {
     YT?: { loading?: number; Player?: new (node: HTMLElement, config: object) => Player }
@@ -21,19 +23,26 @@ const standalone = script.hasAttribute("data-page")
 const base = new URL(".", script.src)
 const source = script.dataset.src && new URL(script.dataset.src, document.baseURI)
 const host = document.createElement("div")
+
 host.style.display = "block"
 host.dataset.earwormVersion = VERSION
+
 if (script.parentElement === document.head) document.body.append(host)
 else script.after(host)
+
 const root = host.attachShadow({ mode: "open" })
+
 if (!document.getElementById("earworm-font")) {
   const font = document.createElement("style")
+
   font.id = "earworm-font"
   font.textContent = FACE
   document.head.append(font)
 }
+
 const triangle =
   '<svg viewBox="0 0 16 16" aria-hidden="true"><path d="M3 1L15 8 3 15Z" fill="currentColor"/></svg>'
+
 root.innerHTML = `<style>
 :host{all:initial;display:block;color-scheme:light dark}
 section{--ink:#252722;--paper:#faf6eb;--dim:#625e54;
@@ -122,30 +131,40 @@ ${triangle}</button></div>
 <div aria-live="polite"><h2></h2><p id="note"></p><p id="status"></p></div>
 <footer><button id="again" hidden>Again</button><button id="next" hidden>Another</button></footer>
 </div></section>`
+
 const get = (s: string) => root.querySelector<HTMLElement>(s)!
+
 const intro = get("#intro"),
   panel = get(".panel"),
   screen = get("#screen")
+
 const play = get(".play"),
   close = get("#close"),
   title = get("h2"),
   note = get("#note"),
   status = get("#status")
+
 const again = root.querySelector<HTMLButtonElement>("#again")!
 const next = root.querySelector<HTMLButtonElement>("#next")!
 const link = root.querySelector("a")!
+
 link.href = base.href
 // The header link opens under the pointer after the first click on the pill.
 link.onclick = (event) => event.detail < 2
+
 if (standalone) {
   get("section").className = "page"
+
   if (document.title !== "earworm") {
     const name = document.createElement("h1")
+
     name.textContent = document.title
     get("#heading").append(name)
   }
+
   close.hidden = true
 }
+
 const seed = crypto.getRandomValues(new Uint32Array(1))[0]
 const skip = new Set<string>()
 let step = 0
@@ -162,17 +181,26 @@ function showTitle(moment: PickedMoment, fallback: string) {
 
 async function select() {
   const url = new URL("random", base)
+
   url.search = new URLSearchParams({ seed: String(seed), step: String(step) }).toString()
+
   for (const id of skip) url.searchParams.append("skip", id)
+
   if (source && data?.moments.length) return draw(data.moments, seed, step, skip)
+
   const response = await fetch(source || url, {
     cache: "no-store",
     signal: AbortSignal.timeout(12000),
   })
+
   if (!source && response.status === 404) return
+
   if (!response.ok) throw Error()
+
   if (!source) return (await response.json()) as PickedMoment
+
   data = (await response.json()) as Collection
+
   return draw(data.moments, seed, step, skip)
 }
 
@@ -181,27 +209,37 @@ function createPlayer(): Promise<Player> {
     let tag = document.querySelector<HTMLScriptElement>(
       'script[src="https://www.youtube.com/iframe_api"]',
     )
+
     if (!window.YT?.Player && !tag) {
       tag = document.createElement("script")
       tag.src = "https://www.youtube.com/iframe_api"
       document.head.append(tag)
     }
+
     let instance: Player | undefined
+
     const timeout = setTimeout(() => {
       clearInterval(poll)
+
       if (!window.YT?.Player) {
         tag?.remove()
+
         if (window.YT) window.YT.loading = 0
       }
+
       instance?.destroy()
       screen.replaceChildren()
       reject(Error())
     }, 12000)
+
     const poll = setInterval(() => {
       if (!window.YT?.Player) return
+
       clearInterval(poll)
       const node = document.createElement("div")
+
       screen.replaceChildren(node)
+
       instance = new window.YT.Player(node, {
         width: "100%",
         height: "100%",
@@ -214,18 +252,22 @@ function createPlayer(): Promise<Player> {
           onStateChange: ({ data, target }: { data: number; target: Player }) => {
             if (data === 1 && (panel.hidden || screen.clientWidth < 200)) {
               target.pauseVideo()
+
               return
             }
+
             if (data === 1 && current) {
               // YouTube's replay button, and sometimes a first play, starts at the beginning of the video.
               if (starting && target.getCurrentTime() < Math.min(5, current.startSeconds))
                 target.seekTo(current.startSeconds, true)
+
               starting = false
               skip.delete(current.youtubeVideoId)
               showTitle(current, target.getVideoData?.().title || "Now playing")
               note.textContent = current.note || ""
               status.textContent = ""
             }
+
             if (data === 0) starting = true
           },
           onAutoplayBlocked: () => {
@@ -233,9 +275,12 @@ function createPlayer(): Promise<Player> {
           },
           onError: ({ data, target }: { data: number; target: Player }) => {
             if (!current) return
+
             if ([100, 101, 150].includes(data)) skip.add(current.youtubeVideoId)
+
             showTitle(current, target.getVideoData?.().title || "Video unavailable")
             note.textContent = ""
+
             status.textContent =
               data === 153
                 ? "YouTube couldn’t identify this site. Open the collection using the earworm link."
@@ -251,34 +296,45 @@ function createPlayer(): Promise<Player> {
 
 async function load(replay = false) {
   const active = root.activeElement
+
   next.disabled = again.disabled = true
   player?.pauseVideo()
   resume = false
   title.textContent = note.textContent = ""
   status.textContent = "Finding a moment…"
+
   try {
     if (!replay) {
       const moment = await select()
+
       if (!moment) {
         if (skip.size && current) {
           showTitle(current, player?.getVideoData?.().title || "Video unavailable")
           status.textContent = "No other videos available. Try Again or reload the page."
         } else status.textContent = "No moments yet. Try again later."
+
         return
       }
+
       current = moment
       step = moment.nextStep ?? step + 1
       again.hidden = false
       next.hidden = !!moment.onlyMoment
       next.textContent = "Another"
     }
+
     player ??= await createPlayer()
+
     if (panel.hidden) {
       pending = true
+
       return
     }
+
     const { youtubeVideoId, startSeconds, endSeconds } = current!
+
     starting = true
+
     player.loadVideoById({
       videoId: youtubeVideoId,
       startSeconds,
@@ -291,6 +347,7 @@ async function load(replay = false) {
     again.hidden = !current
     next.hidden = !!current?.onlyMoment
     next.textContent = current ? "Another" : "Retry"
+
     if (document.activeElement === document.body && active instanceof HTMLElement)
       (active === next && next.hidden ? again : active).focus()
   }
@@ -305,33 +362,49 @@ function showPanel(open: boolean) {
   const from = open ? play : close
   const to = open ? close : play
   const animate = !standalone && !matchMedia("(prefers-reduced-motion: reduce)").matches
-  const icons = animate ? [
-    [from.querySelector("svg")!, to.querySelector("svg")!],
-    [get(open ? ".play .ear" : "header .ear"), get(open ? "header .ear" : ".play .ear")],
-  ] : []
+
+  const icons = animate
+    ? [
+        [from.querySelector("svg")!, to.querySelector("svg")!],
+        [get(open ? ".play .ear" : "header .ear"), get(open ? "header .ear" : ".play .ear")],
+      ]
+    : []
+
   const starts = icons.map(([icon]) => icon.getBoundingClientRect())
+
   if (open) measurePill()
+
   panel.hidden = !open
   intro.hidden = open
   host.style.width = open ? "min(100%, 640px)" : ""
+
   if (!open) {
     play.focus()
+
     for (const animation of play.getAnimations({ subtree: true })) animation.finish()
+
     measurePill()
   }
+
   if (!animate) return
 
   const origin = section.getBoundingClientRect()
+
   const frame = (rect: DOMRect, icon: Element) => ({
     transform: `translate(${rect.x - origin.x}px,${rect.y - origin.y}px) rotate(${icon.matches("#close svg") ? -90 : 0}deg)`,
     color: getComputedStyle(icon).color,
   })
+
   section.querySelectorAll(".moving").forEach((el) => el.remove())
+
   icons.forEach(([icon, target], i) => {
     const moving = section.appendChild(icon.cloneNode(true) as Element)
+
     moving.classList.add("moving")
+
     moving.animate([frame(starts[i], icon), frame(target.getBoundingClientRect(), target)], {
-      duration: 200, easing: "ease-out",
+      duration: 200,
+      easing: "ease-out",
     }).onfinish = () => moving.remove()
   })
 }
@@ -342,14 +415,19 @@ close.onclick = () => {
   showPanel(false)
   play.setAttribute("aria-label", "Reopen earworm")
 }
+
 let opened = false
+
 play.onclick = () => {
   showPanel(true)
+
   if (!standalone && screen.clientWidth < 200) {
     showPanel(false)
     location.assign(base)
+
     return
   }
+
   if (!opened) {
     opened = true
     void load()
@@ -357,11 +435,13 @@ play.onclick = () => {
     pending = false
     void load(true)
   } else if (resume) player?.playVideo()
+
   if (!standalone) close.focus()
   else {
     status.tabIndex = -1
     status.focus()
   }
 }
+
 again.onclick = () => load(true)
 next.onclick = () => load()
