@@ -25,6 +25,20 @@ test("normalize, validate and allowlist", () => {
   assert.equal(parse("https://youtu.be/" + id + "?t=1\n    start: 0").startSeconds, 0)
   assert.equal(parse(id + '\n    start: "3:04"').startSeconds, 184)
 
+  for (const [time, expected] of [
+    ["47", 47],
+    ["47s", 47],
+    ["47 sec", 47],
+    ["3m55s", 235],
+    ["3 min 55 secs", 235],
+    ["3 Minutes 55 Seconds", 235],
+    ["2m", 120],
+    ["90 seconds", 90],
+    ["1h2m3s", 3723],
+    ["1 hour 5 sec", 3605],
+  ])
+    assert.equal(parse(id + "\n    start: " + time).startSeconds, expected, time)
+
   for (const link of ["m.youtube.com/shorts/", "music.youtube.com/watch?v=", "youtube.com/live/"])
     assert.equal(parse("http://" + link + id + "\n    start: 0").youtubeVideoId, id)
 
@@ -47,6 +61,13 @@ test("normalize, validate and allowlist", () => {
       "1.3",
       "null",
       "3:60",
+      "1.5m",
+      "-5s",
+      "3m 55",
+      "55s 3m",
+      "3m 4m",
+      "3 bananas",
+      "min",
       "0\n    end: 0",
       "5\n    duration: 5",
       "0\n    secret: nope",

@@ -19,17 +19,38 @@ function text(value: unknown) {
   return value.trim() || undefined
 }
 
-function seconds(value: unknown) {
-  if (typeof value === "string") {
-    if (/^\d+(?::[0-5]\d){0,2}$/.test(value))
-      value = value.split(":").reduce((s, part) => s * 60 + Number(part), 0)
-    else {
-      const match = /^(?:(\d+)h)?(?:(\d+)m)?(?:(\d+)s)?$/.exec(value)
+const units: [number, string][] = [
+  [3600, "h hr hrs hour hours"],
+  [60, "m min mins minute minutes"],
+  [1, "s sec secs second seconds"],
+]
 
-      if (value && match)
-        value = Number(match[1] || 0) * 3600 + Number(match[2] || 0) * 60 + Number(match[3] || 0)
-    }
+// Reads 47s, 3m55s, or 3 minutes 55 seconds, largest unit first.
+function withUnits(value: string) {
+  const [before, ...parts] = value.toLowerCase().split(/(\d+)/)
+  let total = 0
+  let previous = Infinity
+
+  if (before || !parts.length) return
+
+  for (let i = 0; i < parts.length; i += 2) {
+    const unit = parts[i + 1].trim()
+    const size = units.find(([, names]) => names.split(" ").includes(unit))?.[0]
+
+    if (!size || size >= previous) return
+
+    total += Number(parts[i]) * size
+    previous = size
   }
+
+  return total
+}
+
+function seconds(value: unknown) {
+  if (typeof value === "string")
+    value = /^\d+(?::[0-5]\d){0,2}$/.test(value)
+      ? value.split(":").reduce((s, part) => s * 60 + Number(part), 0)
+      : withUnits(value)
 
   if (typeof value !== "number" || !Number.isSafeInteger(value) || value < 0)
     throw Error("Missing or invalid timestamp")

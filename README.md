@@ -40,7 +40,7 @@ songs:
 ```
 
 - `youtube` accepts a video ID or URL. A timestamp in the URL can supply the start time for a single moment.
-- Give each snippet a `start` in whole seconds or a quoted time like `"3:04"`. Omit `end` to play through the rest of the video.
+- Give each snippet a `start` in whole seconds like `184`, a quoted time like `"3:04"`, or with units like `3m4s` or `3 min 4 sec`. Omit `end` to play through the rest of the video.
 - `name`, `title`, `artist`, and `note` are optional. Quote numeric names like `"1979"`.
 - Set `duration` on a song to validate timestamps against its length.
 
