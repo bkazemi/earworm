@@ -224,6 +224,7 @@ test("first deploy creates KV and uploads a Worker, then publish writes to KV", 
       },
     })
 
+  await assert.rejects(run("deploy", "ben-"), /Invalid EARWORM_SLUG/)
   assert.match((await run("deploy")).stdout, /Collection path \/\n/)
   const settings = JSON.parse(readFileSync(join(cwd, ".earworm/wrangler.json"), "utf8"))
 

@@ -51,7 +51,8 @@ function main() {
     if (!existsSync(config)) {
       const slug = process.env.EARWORM_SLUG ?? ""
 
-      if (slug && !/^[a-z][a-z0-9-]{0,39}$/.test(slug)) throw Error("Invalid EARWORM_SLUG")
+      if (slug && !/^[a-z]([a-z0-9-]{0,38}[a-z0-9])?$/.test(slug))
+        throw Error("Invalid EARWORM_SLUG")
 
       writeFileSync(
         config,
