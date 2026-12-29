@@ -32,6 +32,8 @@
   "scripts": {
     "build": "node build.mjs",
     "prepack": "npm run build",
+    "format": "prettier --write \"**/*.{ts,js,mjs}\" && eslint . --fix",
+    "format:check": "eslint . && prettier --check \"**/*.{ts,js,mjs}\"",
     "test": "npm run build && tsc --noEmit && node --test test/*.mjs"
   },
   "dependencies": {
@@ -40,10 +42,14 @@
   },
   "devDependencies": {
     "@fontsource/nunito": "^5.3.1",
+    "@stylistic/eslint-plugin": "5.10.0",
     "@types/node": "24.19.4",
+    "@typescript-eslint/parser": "8.70.0",
     "esbuild": "0.28.2",
+    "eslint": "10.10.0",
     "miniflare": "5.20261012.0-beta",
     "playwright": "1.66.0",
+    "prettier": "3.9.6",
     "typescript": "5.9.3"
   }
 }
