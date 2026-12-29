@@ -1,6 +1,7 @@
 import { execFileSync } from "node:child_process"
 import {
   mkdirSync,
+  lstatSync,
   readFileSync,
   writeFileSync,
   renameSync,
@@ -120,12 +121,21 @@ function main() {
     return
   }
 
-  if (
+  const assets = ["earworm.js", "badge.svg", "OFL.txt"]
+  const outputs = ["index.html", "music.json", ...assets]
+
+  const rebuild =
     existsSync("public/index.html") &&
-    (!existsSync("public/music.json") ||
-      !readFileSync("public/index.html", "utf8").includes('data-page src="earworm.js"'))
-  )
-    throw Error("Refusing to overwrite public/index.html. Run build in a dedicated directory.")
+    existsSync("public/music.json") &&
+    readFileSync("public/index.html", "utf8").includes('data-page src="earworm.js"')
+
+  for (const name of [...outputs, "music.json.tmp", "index.html.tmp"]) {
+    const path = "public/" + name
+    const existing = lstatSync(path, { throwIfNoEntry: false })
+
+    if (existing && !(rebuild && outputs.includes(name) && existing.isFile()))
+      throw Error(`Refusing to overwrite ${path}. Run build in a dedicated directory.`)
+  }
 
   console.warn(
     "Static publishing exposes ALL moments and notes in public/music.json, even in Mystery mode.",
@@ -133,8 +143,7 @@ function main() {
 
   mkdirSync("public", { recursive: true })
 
-  for (const name of ["earworm.js", "badge.svg", "OFL.txt"])
-    copyFileSync(asset(name), "public/" + name)
+  for (const name of assets) copyFileSync(asset(name), "public/" + name)
 
   writeFileSync("public/music.json.tmp", json)
   renameSync("public/music.json.tmp", "public/music.json")

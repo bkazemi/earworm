@@ -275,18 +275,36 @@ test("static build, local Worker KV, pages and cross-origin widgets", async (t) 
 
   writeFileSync(input, example)
   assert.equal(run("--version").stdout.trim(), pkg.version)
-  const index = join(cwd, "public/index.html")
 
-  mkdirSync(join(cwd, "public"))
-  writeFileSync(index, "Existing home page")
-  assert.match(run("build").stderr, /Refusing to overwrite public\/index.html/)
-  assert.equal(readFileSync(index, "utf8"), "Existing home page")
-  rmSync(index)
-  const blocked = join(cwd, "public/music.json.tmp")
+  await t.test("build preserves existing files before writing any output", () => {
+    const dir = join(cwd, "public")
 
-  mkdirSync(blocked)
-  assert.notEqual(run("build").status, 0)
-  rmSync(blocked, { recursive: true })
+    mkdirSync(dir)
+
+    for (const name of [
+      "index.html",
+      "music.json",
+      "earworm.js",
+      "badge.svg",
+      "OFL.txt",
+      "music.json.tmp",
+      "index.html.tmp",
+    ]) {
+      const path = join(dir, name)
+
+      writeFileSync(path, "Existing content")
+      assert.ok(run("build").stderr.includes("Refusing to overwrite public/" + name))
+      assert.equal(readFileSync(path, "utf8"), "Existing content")
+      rmSync(path)
+    }
+
+    const blocked = join(dir, "music.json.tmp")
+
+    mkdirSync(blocked)
+    assert.notEqual(run("build").status, 0)
+    rmSync(blocked, { recursive: true })
+  })
+
   const built = run("build")
 
   assert.equal(built.status, 0, built.stderr)
