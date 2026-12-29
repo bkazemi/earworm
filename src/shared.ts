@@ -81,6 +81,8 @@ export function draw(
   }
 }
 
+declare const HEAD: string
+
 export function page(name: string | undefined, worker = false) {
   const title = (name || "earworm")
     .replaceAll("&", "&amp;")
@@ -90,6 +92,7 @@ export function page(name: string | undefined, worker = false) {
   return `<!doctype html><html lang="en"><meta charset="utf-8">
 <meta name="viewport" content="width=device-width,initial-scale=1">
 <meta name="referrer" content="strict-origin-when-cross-origin">
+<link rel="icon" type="image/png" href="${HEAD}">
 <title>${title}</title>
 <style>body{margin:0;background:#faf6eb;color:#22231f;display:grid;min-height:100svh;place-items:center}
 main{width:min(90%,640px);padding:32px 0}

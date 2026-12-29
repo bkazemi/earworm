@@ -28,13 +28,13 @@ const bundle = (file, out, opts) =>
     outfile: "dist/" + out + ".js",
     bundle: true,
     ...opts,
+    define: { HEAD: JSON.stringify(head), ...opts.define },
   })
 
 await bundle("widget", "earworm", {
   minify: true,
   define: {
     VERSION: JSON.stringify(pkg.version),
-    HEAD: JSON.stringify(head),
     FACE: JSON.stringify(face),
   },
 })
