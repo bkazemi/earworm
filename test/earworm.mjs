@@ -310,15 +310,7 @@ test("static build, local Worker KV, pages and cross-origin widgets", async (t) 
   assert.equal(built.status, 0, built.stderr)
   const file = (name) => readFileSync(join(cwd, "public", name), "utf8")
 
-  assert.ok(file("badge.svg").includes(`<metadata>earworm ${pkg.version}</metadata>`))
   const json = file("music.json")
-
-  assert.deepEqual(JSON.parse(json), collection)
-  writeFileSync(input, "songs: [{youtube: bad}]")
-
-  for (const command of ["build", "publish"]) assert.match(run(command).stderr, /Song 1/)
-
-  assert.equal(file("music.json"), json)
 
   const mf = new Miniflare(
     convertV4MiniflareOptions({
@@ -339,20 +331,35 @@ test("static build, local Worker KV, pages and cross-origin widgets", async (t) 
   const kv = await mf.getKVNamespace("COLLECTION", "test")
 
   await kv.put("collection", json)
-  assert.equal((await fetch(worker + "music.json")).status, 404)
-  assert.equal((await fetch(worker + "random", { method: "PUT" })).status, 405)
 
-  for (const path of ["embed.js", "badge.svg"])
-    assert.equal((await fetch(worker + path)).headers.get("cache-control"), "public, max-age=3600")
+  await t.test("static output and Worker routes", async () => {
+    assert.ok(file("badge.svg").includes(`<metadata>earworm ${pkg.version}</metadata>`))
 
-  assert.equal((await fetch(worker)).headers.get("cache-control"), "no-store")
+    assert.deepEqual(JSON.parse(json), collection)
+    writeFileSync(input, "songs: [{youtube: bad}]")
 
-  for (let step = 0; step < 7; step++) {
-    const result = await fetch(worker + "random?seed=23&step=" + step)
+    for (const command of ["build", "publish"]) assert.match(run(command).stderr, /Song 1/)
 
-    assert.equal(result.headers.get("cache-control"), "no-store")
-    assert.deepEqual(await result.json(), draw(collection.moments, 23, step))
-  }
+    assert.equal(file("music.json"), json)
+
+    assert.equal((await fetch(worker + "music.json")).status, 404)
+    assert.equal((await fetch(worker + "random", { method: "PUT" })).status, 405)
+
+    for (const path of ["embed.js", "badge.svg"])
+      assert.equal(
+        (await fetch(worker + path)).headers.get("cache-control"),
+        "public, max-age=3600",
+      )
+
+    assert.equal((await fetch(worker)).headers.get("cache-control"), "no-store")
+
+    for (let step = 0; step < 7; step++) {
+      const result = await fetch(worker + "random?seed=23&step=" + step)
+
+      assert.equal(result.headers.get("cache-control"), "no-store")
+      assert.deepEqual(await result.json(), draw(collection.moments, 23, step))
+    }
+  })
 
   const site = await serve(t, (req, res) => {
     const path = req.url.slice(1) || "index.html"
@@ -382,17 +389,22 @@ test("static build, local Worker KV, pages and cross-origin widgets", async (t) 
   const browser = await chromium.launch()
 
   t.after(() => browser.close())
-  const page = await browser.newPage()
 
-  page.setDefaultTimeout(4000)
-  const errors = []
+  async function openPage(t) {
+    const page = await browser.newPage()
 
-  page.on("pageerror", (e) => errors.push(e.message))
+    t.after(() => page.close())
 
-  await page.route("https://www.youtube.com/iframe_api", (route) =>
-    route.fulfill({
-      contentType: "text/javascript",
-      body: `if (!window.YT?.loading) {
+    page.setDefaultTimeout(4000)
+    const errors = []
+
+    page.on("pageerror", (e) => errors.push(e.message))
+    t.after(() => assert.deepEqual(errors, []))
+
+    await page.route("https://www.youtube.com/iframe_api", (route) =>
+      route.fulfill({
+        contentType: "text/javascript",
+        body: `if (!window.YT?.loading) {
     window.calls=[]
     window.YT={Player:class {
       constructor(node,{events}) {
@@ -410,267 +422,294 @@ test("static build, local Worker KV, pages and cross-origin widgets", async (t) 
       seekTo(time){this.time=time}
       loadVideoById(args){calls.push(args);this.time=0;this.playVideo()}
     }}}`,
-    }),
-  )
+      }),
+    )
 
-  const click = (name) => page.getByRole("button", { name, exact: true }).click()
-  const calls = () => page.evaluate(() => window.calls)
+    const click = (name) => page.getByRole("button", { name, exact: true }).click()
+    const calls = () => page.evaluate(() => window.calls)
 
-  for (const base of [site, worker]) {
-    await page.goto(host)
-    await page.setContent(`<a href="${base}"><img alt="Play earworm" src="${base}badge.svg"></a>`)
-    assert.equal(await page.locator("img").evaluate((img) => img.naturalWidth), 134)
-    await page.getByRole("link", { name: "Play earworm" }).click()
-    await page.waitForURL(base)
+    return { page, click, calls }
+  }
 
-    for (const inline of [false, true]) {
-      await page.setViewportSize({ width: inline ? 960 : 375, height: 820 })
-      await page.goto(inline ? host + (base === site ? "static" : "worker") : base)
+  await t.test("badge links and narrow embeds", async (t) => {
+    const { page, calls } = await openPage(t)
 
-      if (inline) {
-        const layout = base === site ? "flex" : "grid"
+    for (const base of [site, worker]) {
+      await page.goto(host)
+      await page.setContent(`<a href="${base}"><img alt="Play earworm" src="${base}badge.svg"></a>`)
+      assert.equal(await page.locator("img").evaluate((img) => img.naturalWidth), 134)
+      await page.getByRole("link", { name: "Play earworm" }).click()
+      await page.waitForURL(base)
 
-        await page.addStyleTag({ content: `body{display:${layout};place-items:center}` })
-      }
+      await page.goto(host + (base === site ? "static" : "worker"))
+      await page.addStyleTag({ content: "body{width:190px}" })
 
+      const restored = await page.locator(".play").evaluate((button) => {
+        button.click()
+
+        return button.checkVisibility() && button.getRootNode().querySelector(".panel").hidden
+      })
+
+      assert.ok(restored)
+      await page.waitForURL(base)
       assert.equal(await calls(), undefined)
-      await click("Play an earworm")
-      await page.locator("h2").waitFor()
-      assert.equal(await page.locator("a:visible").getAttribute("href"), base)
-      assert.ok((await page.locator("iframe").boundingBox()).height >= 200)
-      await click("Again")
-      const [first, replay] = await calls()
-
-      assert.deepEqual(first, replay)
-      // The simulated player ignores startSeconds. A first play or a replay corrects it, a manual seek doesn't.
-      assert.equal(await page.evaluate(() => player.time), first.startSeconds)
-
-      assert.equal(
-        await page.evaluate(() => (player.seekTo(0), player.playVideo(), player.time)),
-        0,
-      )
-
-      assert.equal(
-        await page.evaluate(() => (player.change(0), player.playVideo(), player.time)),
-        first.startSeconds,
-      )
-
-      if (inline) {
-        assert.equal((await page.locator("iframe").boundingBox()).width, 612)
-
-        for (const state of [1, 3, 2, 0]) {
-          await page.evaluate((s) => player.change(s), state)
-          await click("Collapse")
-          assert.notEqual(await page.evaluate(() => player.state), 1)
-          await click("Reopen earworm")
-          assert.equal(await page.evaluate(() => player.state === 1), state === 1 || state === 3)
-        }
-
-        await page.locator(".moving").first().waitFor({ state: "detached" })
-        assert.ok(await page.locator("#close svg").isVisible())
-        assert.equal((await calls()).length, 2)
-      }
-
-      await page.evaluate(() => player.events.onAutoplayBlocked())
-      await page.getByText("Press play in the video to start.").waitFor()
-
-      for (let i = 0; i < 3; i++) await click("Another")
-
-      await page.waitForFunction(() => calls.length === 5)
-      const picks = (await calls()).slice(1)
-
-      assert.notDeepEqual(picks[2], picks[3])
-
-      assert.deepEqual(
-        picks
-          .slice(0, 3)
-          .sort((a, b) => a.startSeconds - b.startSeconds || a.videoId.localeCompare(b.videoId)),
-        [
-          { videoId: "dQw4w9WgXcQ", startSeconds: 42, endSeconds: 56 },
-          { videoId: id, startSeconds: 42 },
-          { videoId: "dQw4w9WgXcQ", startSeconds: 134 },
-        ],
-      )
-
-      const fail = () => page.evaluate(() => player.events.onError({ data: 101, target: player }))
-      const failed = picks.at(-1)
-
-      await fail()
-      await page.getByText(/can’t play/).waitFor()
-      await click("Another")
-      await page.waitForFunction(() => calls.length === 6)
-      const remaining = (await calls()).at(-1).videoId
-
-      assert.notEqual(remaining, failed.videoId)
-      assert.equal(await page.locator("#next").isHidden(), remaining === id)
-      await fail()
-
-      if (remaining === id) {
-        await page.getByText(/can’t play here. Try Again/).waitFor()
-      } else {
-        await click("Another")
-        await page.getByText(/No other videos/).waitFor()
-      }
-
-      assert.equal((await calls()).length, 6)
-      await click("Again")
-      await page.waitForFunction(() => calls.length === 7)
+      await page.goBack()
+      await page.getByRole("button", { name: "Play an earworm" }).waitFor()
     }
-
-    await page.goto(host + (base === site ? "static" : "worker"))
-    await page.addStyleTag({ content: "body{width:190px}" })
-
-    const restored = await page.locator(".play").evaluate((button) => {
-      button.click()
-
-      return button.checkVisibility() && button.getRootNode().querySelector(".panel").hidden
-    })
-
-    assert.ok(restored)
-    await page.waitForURL(base)
-    assert.equal(await calls(), undefined)
-    await page.goBack()
-    await page.getByRole("button", { name: "Play an earworm" }).waitFor()
-  }
-
-  await page.emulateMedia({ colorScheme: "dark", reducedMotion: "reduce" })
-  await page.goto(host + "static")
-  await page.locator(".play").dblclick({ position: { x: 35, y: 30 } })
-  await page.locator("h2").waitFor()
-  assert.equal(page.url(), host + "static")
-  await page.getByRole("link", { name: "earworm" }).click()
-  await page.waitForURL(site)
-  await page.mouse.move(0, 0)
-  await page.goto(host + "worker")
-  await page.locator(`[data-earworm-version="${pkg.version}"]`).waitFor()
-
-  assert.equal(
-    await page.locator(".play").evaluate((el) => getComputedStyle(el).backgroundColor),
-    "rgb(255, 255, 255)",
-  )
-
-  const logo = page.locator(".play .ear")
-  const earMask = (el) => getComputedStyle(el).maskImage
-  const mask = await logo.evaluate(earMask)
-
-  assert.match(mask, /image\/png/)
-  assert.equal(await page.locator("header .ear").evaluate(earMask), mask)
-  await page.emulateMedia({ forcedColors: "active" })
-
-  assert.ok(
-    await logo.evaluate(
-      (el) =>
-        getComputedStyle(el).backgroundColor !== getComputedStyle(el.parentElement).backgroundColor,
-    ),
-  )
-
-  await page.emulateMedia({ forcedColors: "none" })
-  const label = page.locator(".play span")
-
-  assert.equal(await label.isVisible(), false)
-  await page.keyboard.press("Tab")
-  assert.equal(await label.isVisible(), true)
-  await page.keyboard.press("Tab")
-  assert.equal(await label.isVisible(), false)
-  await logo.hover()
-  assert.equal(await label.isVisible(), true)
-
-  const collapsed = Promise.withResolvers()
-
-  await page.route(
-    worker + "random?*",
-    async (route) => {
-      await collapsed.promise
-      await route.continue()
-    },
-    { times: 1 },
-  )
-
-  await click("Play an earworm")
-  await click("Collapse")
-  collapsed.resolve()
-  await page.locator("#next:enabled").waitFor({ state: "attached" })
-  assert.deepEqual(await calls(), [])
-  await click("Reopen earworm")
-  assert.equal((await calls()).length, 1)
-
-  await page.locator("#next").focus()
-
-  for (const count of [2, 3]) {
-    await page.keyboard.press("Enter")
-    await page.waitForFunction((n) => calls.length === n, count)
-  }
-
-  assert.equal(await page.evaluate(() => player.state), 1)
-
-  await page.evaluate(() => {
-    Object.defineProperty(document, "hidden", { value: true })
-    document.dispatchEvent(new Event("visibilitychange"))
   })
 
-  assert.equal(await page.evaluate(() => player.state), 1)
-  // Rebuffering in a hidden tab doesn't pause it either.
-  await page.evaluate(() => (player.change(3), player.playVideo()))
-  assert.equal(await page.evaluate(() => player.state), 1)
+  await t.test("playback on standalone pages and cross-origin widgets", async (t) => {
+    const { page, click, calls } = await openPage(t)
 
-  await page.route(site + "music.json", (route) => route.abort(), { times: 1 })
-  await page.goto(site)
-  await click("Play an earworm")
-  await page.getByText(/Check your connection/).waitFor()
-  await click("Retry")
-  await page.locator("h2").waitFor()
+    for (const base of [site, worker]) {
+      for (const inline of [false, true]) {
+        await page.setViewportSize({ width: inline ? 960 : 375, height: 820 })
+        await page.goto(inline ? host + (base === site ? "static" : "worker") : base)
 
-  const single = { moments: [collection.moments[0]] }
+        if (inline) {
+          const layout = base === site ? "flex" : "grid"
 
-  await page.route(site + "music.json", (route) => route.fulfill({ json: single }), { times: 1 })
-  await page.goto(site)
-  await click("Play an earworm")
-  await page.getByText("Fallback").waitFor()
-  assert.equal(await page.locator("#next").isHidden(), true)
-  await click("Again")
-  assert.equal((await calls()).length, 2)
+          await page.addStyleTag({ content: `body{display:${layout};place-items:center}` })
+        }
 
-  await kv.put("collection", '{"moments":[]}')
-  await page.goto(worker)
-  await click("Play an earworm")
-  await page.getByText(/No moments/).waitFor()
-  await kv.put("collection", JSON.stringify(single))
-  await click("Retry")
-  await page.getByText("Fallback").waitFor()
-  assert.equal(await page.locator("#next").isHidden(), true)
-  await page.evaluate(() => player.change(0))
-  assert.equal(await page.locator("#status").textContent(), "")
-  await click("Again")
-  assert.equal((await calls()).length, 2)
+        assert.equal(await calls(), undefined)
+        await click("Play an earworm")
+        await page.locator("h2").waitFor()
+        assert.equal(await page.locator("a:visible").getAttribute("href"), base)
+        assert.ok((await page.locator("iframe").boundingBox()).height >= 200)
+        await click("Again")
+        const [first, replay] = await calls()
 
-  await kv.put("collection", JSON.stringify({ moments: collection.moments.slice(1) }))
-  await page.goto(worker)
-  await click("Play an earworm")
-  await page.locator("h2").waitFor()
-  await click("Another")
-  await page.waitForFunction(() => calls.length === 2)
-  assert.equal((await calls()).length, 2)
-  const edited = example.replace("My Earworms", '"</title><script>bad()</script>"')
+        assert.deepEqual(first, replay)
+        // The simulated player ignores startSeconds. A first play or a replay corrects it, a manual seek doesn't.
+        assert.equal(await page.evaluate(() => player.time), first.startSeconds)
 
-  writeFileSync(input, edited)
-  assert.equal(run("build").status, 0)
-  await page.goto(site)
-  assert.equal(await page.locator("h1").textContent(), "</title><script>bad()</script>")
-  await page.clock.install()
-  await page.goto(site)
+        assert.equal(
+          await page.evaluate(() => (player.seekTo(0), player.playVideo(), player.time)),
+          0,
+        )
 
-  await page.route(
-    "https://www.youtube.com/iframe_api",
-    (route) =>
-      route.fulfill({ contentType: "text/javascript", body: "window.YT = { loading: 1 }" }),
-    { times: 1 },
+        assert.equal(
+          await page.evaluate(() => (player.change(0), player.playVideo(), player.time)),
+          first.startSeconds,
+        )
+
+        if (inline) {
+          assert.equal((await page.locator("iframe").boundingBox()).width, 612)
+
+          for (const state of [1, 3, 2, 0]) {
+            await page.evaluate((s) => player.change(s), state)
+            await click("Collapse")
+            assert.notEqual(await page.evaluate(() => player.state), 1)
+            await click("Reopen earworm")
+            assert.equal(await page.evaluate(() => player.state === 1), state === 1 || state === 3)
+          }
+
+          await page.locator(".moving").first().waitFor({ state: "detached" })
+          assert.ok(await page.locator("#close svg").isVisible())
+          assert.equal((await calls()).length, 2)
+        }
+
+        await page.evaluate(() => player.events.onAutoplayBlocked())
+        await page.getByText("Press play in the video to start.").waitFor()
+
+        for (let i = 0; i < 3; i++) await click("Another")
+
+        await page.waitForFunction(() => calls.length === 5)
+        const picks = (await calls()).slice(1)
+
+        assert.notDeepEqual(picks[2], picks[3])
+
+        assert.deepEqual(
+          picks
+            .slice(0, 3)
+            .sort((a, b) => a.startSeconds - b.startSeconds || a.videoId.localeCompare(b.videoId)),
+          [
+            { videoId: "dQw4w9WgXcQ", startSeconds: 42, endSeconds: 56 },
+            { videoId: id, startSeconds: 42 },
+            { videoId: "dQw4w9WgXcQ", startSeconds: 134 },
+          ],
+        )
+
+        const fail = () => page.evaluate(() => player.events.onError({ data: 101, target: player }))
+        const failed = picks.at(-1)
+
+        await fail()
+        await page.getByText(/can’t play/).waitFor()
+        await click("Another")
+        await page.waitForFunction(() => calls.length === 6)
+        const remaining = (await calls()).at(-1).videoId
+
+        assert.notEqual(remaining, failed.videoId)
+        assert.equal(await page.locator("#next").isHidden(), remaining === id)
+        await fail()
+
+        if (remaining === id) {
+          await page.getByText(/can’t play here. Try Again/).waitFor()
+        } else {
+          await click("Another")
+          await page.getByText(/No other videos/).waitFor()
+        }
+
+        assert.equal((await calls()).length, 6)
+        await click("Again")
+        await page.waitForFunction(() => calls.length === 7)
+      }
+    }
+  })
+
+  await t.test("appearance, keyboard controls and background playback", async (t) => {
+    const { page, click, calls } = await openPage(t)
+
+    await page.emulateMedia({ colorScheme: "dark", reducedMotion: "reduce" })
+    await page.goto(host + "static")
+    await page.locator(".play").dblclick({ position: { x: 35, y: 30 } })
+    await page.locator("h2").waitFor()
+    assert.equal(page.url(), host + "static")
+    await page.getByRole("link", { name: "earworm" }).click()
+    await page.waitForURL(site)
+    await page.mouse.move(0, 0)
+    await page.goto(host + "worker")
+    await page.locator(`[data-earworm-version="${pkg.version}"]`).waitFor()
+
+    assert.equal(
+      await page.locator(".play").evaluate((el) => getComputedStyle(el).backgroundColor),
+      "rgb(255, 255, 255)",
+    )
+
+    const logo = page.locator(".play .ear")
+    const earMask = (el) => getComputedStyle(el).maskImage
+    const mask = await logo.evaluate(earMask)
+
+    assert.match(mask, /image\/png/)
+    assert.equal(await page.locator("header .ear").evaluate(earMask), mask)
+    await page.emulateMedia({ forcedColors: "active" })
+
+    assert.ok(
+      await logo.evaluate(
+        (el) =>
+          getComputedStyle(el).backgroundColor !==
+          getComputedStyle(el.parentElement).backgroundColor,
+      ),
+    )
+
+    await page.emulateMedia({ forcedColors: "none" })
+    const label = page.locator(".play span")
+
+    assert.equal(await label.isVisible(), false)
+    await page.keyboard.press("Tab")
+    assert.equal(await label.isVisible(), true)
+    await page.keyboard.press("Tab")
+    assert.equal(await label.isVisible(), false)
+    await logo.hover()
+    assert.equal(await label.isVisible(), true)
+
+    const collapsed = Promise.withResolvers()
+
+    await page.route(
+      worker + "random?*",
+      async (route) => {
+        await collapsed.promise
+        await route.continue()
+      },
+      { times: 1 },
+    )
+
+    await click("Play an earworm")
+    await click("Collapse")
+    collapsed.resolve()
+    await page.locator("#next:enabled").waitFor({ state: "attached" })
+    assert.deepEqual(await calls(), [])
+    await click("Reopen earworm")
+    assert.equal((await calls()).length, 1)
+
+    await page.locator("#next").focus()
+
+    for (const count of [2, 3]) {
+      await page.keyboard.press("Enter")
+      await page.waitForFunction((n) => calls.length === n, count)
+    }
+
+    assert.equal(await page.evaluate(() => player.state), 1)
+
+    await page.evaluate(() => {
+      Object.defineProperty(document, "hidden", { value: true })
+      document.dispatchEvent(new Event("visibilitychange"))
+    })
+
+    assert.equal(await page.evaluate(() => player.state), 1)
+    // Rebuffering in a hidden tab doesn't pause it either.
+    await page.evaluate(() => (player.change(3), player.playVideo()))
+    assert.equal(await page.evaluate(() => player.state), 1)
+  })
+
+  await t.test(
+    "recovery from connection failures, empty collections and player timeouts",
+    async (t) => {
+      const { page, click, calls } = await openPage(t)
+
+      await page.route(site + "music.json", (route) => route.abort(), { times: 1 })
+      await page.goto(site)
+      await click("Play an earworm")
+      await page.getByText(/Check your connection/).waitFor()
+      await click("Retry")
+      await page.locator("h2").waitFor()
+
+      const single = { moments: [collection.moments[0]] }
+
+      await page.route(site + "music.json", (route) => route.fulfill({ json: single }), {
+        times: 1,
+      })
+
+      await page.goto(site)
+      await click("Play an earworm")
+      await page.getByText("Fallback").waitFor()
+      assert.equal(await page.locator("#next").isHidden(), true)
+      await click("Again")
+      assert.equal((await calls()).length, 2)
+
+      await kv.put("collection", '{"moments":[]}')
+      await page.goto(worker)
+      await click("Play an earworm")
+      await page.getByText(/No moments/).waitFor()
+      await kv.put("collection", JSON.stringify(single))
+      await click("Retry")
+      await page.getByText("Fallback").waitFor()
+      assert.equal(await page.locator("#next").isHidden(), true)
+      await page.evaluate(() => player.change(0))
+      assert.equal(await page.locator("#status").textContent(), "")
+      await click("Again")
+      assert.equal((await calls()).length, 2)
+
+      await kv.put("collection", JSON.stringify({ moments: collection.moments.slice(1) }))
+      await page.goto(worker)
+      await click("Play an earworm")
+      await page.locator("h2").waitFor()
+      await click("Another")
+      await page.waitForFunction(() => calls.length === 2)
+      assert.equal((await calls()).length, 2)
+      const edited = example.replace("My Earworms", '"</title><script>bad()</script>"')
+
+      writeFileSync(input, edited)
+      assert.equal(run("build").status, 0)
+      await page.goto(site)
+      assert.equal(await page.locator("h1").textContent(), "</title><script>bad()</script>")
+      await page.clock.install()
+      await page.goto(site)
+
+      await page.route(
+        "https://www.youtube.com/iframe_api",
+        (route) =>
+          route.fulfill({ contentType: "text/javascript", body: "window.YT = { loading: 1 }" }),
+        { times: 1 },
+      )
+
+      await click("Play an earworm")
+      await page.waitForFunction(() => window.YT?.loading)
+      await page.clock.fastForward(12001)
+      await page.getByText(/Check your connection/).waitFor()
+      await click("Again")
+      await page.locator("h2").waitFor()
+    },
   )
-
-  await click("Play an earworm")
-  await page.waitForFunction(() => window.YT?.loading)
-  await page.clock.fastForward(12001)
-  await page.getByText(/Check your connection/).waitFor()
-  await click("Again")
-  await page.locator("h2").waitFor()
-  assert.deepEqual(errors, [])
 })
