@@ -16,7 +16,7 @@
     "access": "public"
   },
   "engines": {
-    "node": ">=22.18"
+    "node": ">=22.19.0"
   },
   "bin": {
     "earworm": "dist/cli.js"

@@ -4,7 +4,7 @@ earworm lets you share your favorite parts of songs. Pick where each moment star
 
 ## Quick start
 
-You need Node.js 22.18+ and npm. In a new directory, save this as `earworm.yaml`.
+You need Node.js 22.19.0+ and npm. In a new directory, save this as `earworm.yaml`.
 
 ```yaml
 name: My Earworms
