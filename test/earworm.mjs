@@ -430,9 +430,10 @@ test("static build, local Worker KV, pages and cross-origin widgets", async (t) 
     Object.defineProperty(document, "hidden", { value: true })
     document.dispatchEvent(new Event("visibilitychange"))
   })
-  assert.equal(await page.evaluate(() => player.state), 2)
-  await page.evaluate(() => player.playVideo())
-  assert.equal(await page.evaluate(() => player.state), 2)
+  assert.equal(await page.evaluate(() => player.state), 1)
+  // Rebuffering in a hidden tab doesn't pause it either.
+  await page.evaluate(() => (player.change(3), player.playVideo()))
+  assert.equal(await page.evaluate(() => player.state), 1)
 
   await page.route(site + "music.json", (route) => route.abort(), { times: 1 })
   await page.goto(site)

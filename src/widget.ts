@@ -208,7 +208,7 @@ function createPlayer(): Promise<Player> {
             resolve(target)
           },
           onStateChange: ({ data, target }: { data: number; target: Player }) => {
-            if (data === 1 && (document.hidden || panel.hidden || screen.clientWidth < 200)) {
+            if (data === 1 && (panel.hidden || screen.clientWidth < 200)) {
               target.pauseVideo()
               return
             }
@@ -289,10 +289,6 @@ async function load(replay = false) {
       (active === next && next.hidden ? again : active).focus()
   }
 }
-
-document.addEventListener("visibilitychange", () => {
-  if (document.hidden) player?.pauseVideo()
-})
 
 function measurePill() {
   panel.style.setProperty("--cut", `calc(100% - ${play.offsetWidth}px)`)
