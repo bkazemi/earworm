@@ -347,6 +347,13 @@ test("static build, local Worker KV, pages and cross-origin widgets", async (t) 
     assert.equal((await fetch(worker + "music.json")).status, 404)
     assert.equal((await fetch(worker + "random", { method: "PUT" })).status, 405)
 
+    for (const path of ["", "badge.svg"]) {
+      const head = await fetch(worker + path, { method: "HEAD" })
+
+      assert.equal(head.status, 200)
+      assert.equal(head.body, null)
+    }
+
     for (const path of ["embed.js", "badge.svg"])
       assert.equal(
         (await fetch(worker + path)).headers.get("cache-control"),

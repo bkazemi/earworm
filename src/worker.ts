@@ -19,7 +19,7 @@ function reply(body: string, type = "text/plain", status = 200, responseHeaders 
 
 export default {
   async fetch(request: Request, env: Env) {
-    if (request.method !== "GET") return reply("Read only", undefined, 405)
+    if (!["GET", "HEAD"].includes(request.method)) return reply("Read only", undefined, 405)
 
     const url = new URL(request.url)
     const base = env.SLUG && "/" + env.SLUG
