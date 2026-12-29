@@ -77,6 +77,8 @@ test("normalize, validate and allowlist", () => {
   ])
     assert.throws(() => parse(song), song)
 
+  assert.throws(() => parse("youtu.be/" + id), /Use a YouTube video ID or a full https/)
+  assert.throws(() => normalize("songs: [{start: 0}]"), /Use a YouTube video ID/)
   assert.throws(() => normalize("songs: &x [*x]"))
   assert.throws(() => parse(id + "\n    title: Foo: Bar"), /Invalid YAML\..*line 3, column \d+/)
 })

@@ -66,7 +66,10 @@ function video(value: unknown) {
 
   if (id.test(raw)) return { youtubeVideoId: raw }
 
-  const url = new URL(raw)
+  const url = URL.parse(raw)
+
+  if (!url) throw Error("Use a YouTube video ID or a full https:// link")
+
   const path = url.pathname
   const [, kind, last, extra] = path.split("/")
   let key: string | null = null
