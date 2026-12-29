@@ -303,7 +303,10 @@ test("static build, local Worker KV, pages and cross-origin widgets", async (t) 
       const path = join(dir, name)
 
       writeFileSync(path, "Existing content")
-      assert.ok(run("build").stderr.includes("Refusing to overwrite public/" + name))
+      const { stderr } = run("build")
+
+      assert.ok(stderr.includes("Refusing to overwrite public/" + name))
+      assert.match(stderr, /interrupted build/)
       assert.equal(readFileSync(path, "utf8"), "Existing content")
       rmSync(path)
     }

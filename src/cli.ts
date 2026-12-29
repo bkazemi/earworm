@@ -136,7 +136,9 @@ function main() {
     const existing = lstatSync(path, { throwIfNoEntry: false })
 
     if (existing && !(rebuild && outputs.includes(name) && existing.isFile()))
-      throw Error(`Refusing to overwrite ${path}. Run build in a dedicated directory.`)
+      throw Error(
+        `Refusing to overwrite ${path}. If an interrupted build left it behind, remove it and try again. Otherwise, build in a dedicated directory.`,
+      )
   }
 
   console.warn("Static publishing exposes ALL moments and notes in public/music.json.")
