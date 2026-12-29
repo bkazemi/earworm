@@ -102,11 +102,15 @@ h1{font-size:clamp(36px,7vw,66px);line-height:1.08;letter-spacing:-.04em;margin:
 header,footer{display:flex;align-items:center;justify-content:space-between;gap:10px;flex-wrap:wrap}
 .page header,.page footer{justify-content:center}
 #screen{margin:16px auto 0}
-section:not(.page) #screen:empty{width:100%;aspect-ratio:16/9;min-height:200px}
+#screen:empty{width:100%;aspect-ratio:16/9;min-height:200px;border-radius:8px;background:black}
 iframe{display:block;width:100%;height:auto;min-width:200px;aspect-ratio:16/9;min-height:200px;border:0;border-radius:8px}
 h2{font-size:22px;margin:16px 0 0}
 p{margin:6px 0;color:var(--dim)}
-footer{margin-top:18px;justify-content:flex-start}
+p:empty{display:none}
+/* Room for a title, one line or two on phones, so loading moves nothing. */
+[aria-live]{display:flow-root;min-height:49px}
+@media(max-width:480px){[aria-live]{min-height:82px}}
+footer{margin-top:18px;min-height:44px;justify-content:flex-start}
 </style>
 <section>
 <div id="intro"><div id="heading"></div>
@@ -116,7 +120,7 @@ ${triangle}</button></div>
 <header><a><i class="ear"></i>earworm</a><button id="close" aria-label="Collapse" title="Collapse">${triangle}</button></header>
 <div id="screen"></div>
 <div aria-live="polite"><h2></h2><p id="note"></p><p id="status"></p></div>
-<footer><button id="again">Again</button><button id="next" hidden>Another</button></footer>
+<footer><button id="again" hidden>Again</button><button id="next" hidden>Another</button></footer>
 </div></section>`
 const get = (s: string) => root.querySelector<HTMLElement>(s)!
 const intro = get("#intro"),
@@ -264,6 +268,9 @@ async function load(replay = false) {
       }
       current = moment
       step = moment.nextStep ?? step + 1
+      again.hidden = false
+      next.hidden = !!moment.onlyMoment
+      next.textContent = "Another"
     }
     player ??= await createPlayer()
     if (panel.hidden) {
@@ -271,7 +278,6 @@ async function load(replay = false) {
       return
     }
     const { youtubeVideoId, startSeconds, endSeconds } = current!
-    status.textContent = ""
     starting = true
     player.loadVideoById({
       videoId: youtubeVideoId,
