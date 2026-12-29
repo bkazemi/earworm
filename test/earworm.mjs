@@ -23,6 +23,10 @@ test("normalize, validate and allowlist", () => {
   assert.deepEqual(collection.moments[0], { youtubeVideoId: id, startSeconds: 42 })
   assert.equal(parse("https://www.youtube.com/watch?v=" + id + "&t=1m3s").startSeconds, 63)
   assert.equal(parse("https://youtu.be/" + id + "?t=1\n    start: 0").startSeconds, 0)
+
+  for (const link of ["youtu.be/", "www.youtube.com/shorts/", "www.youtube-nocookie.com/embed/"])
+    assert.deepEqual(parse("https://" + link + id + "/?t=42"), parse(id + "\n    start: 42"))
+
   assert.equal(parse(id + '\n    start: "3:04"').startSeconds, 184)
 
   for (const [time, expected] of [
@@ -55,6 +59,8 @@ test("normalize, validate and allowlist", () => {
     "ftp://youtube.com/watch?v=" + id + "&t=0",
     "https://youtube.com/shorts/" + id + "/more?t=0",
     "https://youtube.com/clip/" + id + "?t=0",
+    "https://www.youtube-nocookie.com/watch?v=" + id + "&t=0",
+    "https://www.youtube-nocookie.com/embed/" + id + "/more?t=0",
     id,
     ...[
       "-1",

@@ -70,11 +70,13 @@ function video(value: unknown) {
 
   if (!url) throw Error("Use a YouTube video ID or a full https:// link")
 
-  const path = url.pathname
+  const path = url.pathname.replace(/\/$/, "")
   const [, kind, last, extra] = path.split("/")
   let key: string | null = null
 
   if (["youtu.be", "www.youtu.be"].includes(url.hostname)) key = path.slice(1)
+  else if (url.hostname === "www.youtube-nocookie.com" && kind === "embed" && extra === undefined)
+    key = last
   else if (youtubeHosts.includes(url.hostname)) {
     if (path === "/watch") key = url.searchParams.get("v")
     else if (["shorts", "embed", "live"].includes(kind) && extra === undefined) key = last
