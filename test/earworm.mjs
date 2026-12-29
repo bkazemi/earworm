@@ -517,12 +517,12 @@ test("static build, local Worker KV, pages and cross-origin widgets", async (t) 
         if (inline) {
           assert.equal((await page.locator("iframe").boundingBox()).width, 612)
 
-          for (const state of [1, 3, 2, 0]) {
+          for (const state of [-1, 1, 3, 2, 0]) {
             await page.evaluate((s) => player.change(s), state)
             await click("Collapse")
             assert.notEqual(await page.evaluate(() => player.state), 1)
             await click("Reopen earworm")
-            assert.equal(await page.evaluate(() => player.state === 1), state === 1 || state === 3)
+            assert.equal(await page.evaluate(() => player.state === 1), [-1, 1, 3].includes(state))
           }
 
           await page.locator(".moving").first().waitFor({ state: "detached" })

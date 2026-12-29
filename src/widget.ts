@@ -410,7 +410,7 @@ function showPanel(open: boolean) {
 }
 
 close.onclick = () => {
-  resume = !next.disabled && [1, 3].includes(player?.getPlayerState() ?? -1)
+  resume = !next.disabled && [-1, 1, 3].includes(player?.getPlayerState() ?? 0)
   player?.pauseVideo()
   showPanel(false)
   play.setAttribute("aria-label", "Reopen earworm")
