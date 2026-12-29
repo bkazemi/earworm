@@ -37,6 +37,8 @@ function seconds(value: unknown) {
   return value
 }
 
+const youtubeHosts = ["youtube.com", "www.youtube.com", "m.youtube.com", "music.youtube.com"]
+
 function video(value: unknown) {
   const raw = text(value) || ""
   const id = /^[\w-]{11}$/
@@ -44,22 +46,20 @@ function video(value: unknown) {
   if (id.test(raw)) return { youtubeVideoId: raw }
 
   const url = new URL(raw)
-  const host = url.hostname.replace(/^(www|m|music)\./, "")
   const path = url.pathname
+  const [, kind, last, extra] = path.split("/")
+  let key: string | null = null
 
-  const key =
-    host === "youtu.be"
-      ? path.slice(1)
-      : host === "youtube.com"
-        ? path === "/watch"
-          ? url.searchParams.get("v")
-          : /^\/(?:shorts|embed|live)\/([^/]+)$/.exec(path)?.[1]
-        : null
+  if (["youtu.be", "www.youtu.be"].includes(url.hostname)) key = path.slice(1)
+  else if (youtubeHosts.includes(url.hostname)) {
+    if (path === "/watch") key = url.searchParams.get("v")
+    else if (["shorts", "embed", "live"].includes(kind) && extra === undefined) key = last
+  }
 
   if (
     !key ||
     !id.test(key) ||
-    !/^https?:$/.test(url.protocol) ||
+    !["http:", "https:"].includes(url.protocol) ||
     url.username ||
     url.password ||
     url.port

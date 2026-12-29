@@ -25,6 +25,9 @@ test("normalize, validate and allowlist", () => {
   assert.equal(parse("https://youtu.be/" + id + "?t=1\n    start: 0").startSeconds, 0)
   assert.equal(parse(id + '\n    start: "3:04"').startSeconds, 184)
 
+  for (const link of ["m.youtube.com/shorts/", "music.youtube.com/watch?v=", "youtube.com/live/"])
+    assert.equal(parse("http://" + link + id + "\n    start: 0").youtubeVideoId, id)
+
   for (const field of ["title: 1979", "artist: 311", "note:"])
     assert.throws(
       () => parse(id + "\n    start: 0\n    " + field),
@@ -34,6 +37,10 @@ test("normalize, validate and allowlist", () => {
   for (const song of [
     "bad\n    start: 0",
     "https://evil.com/watch?v=" + id + "&t=0",
+    "https://youtube.com.evil.com/watch?v=" + id + "&t=0",
+    "ftp://youtube.com/watch?v=" + id + "&t=0",
+    "https://youtube.com/shorts/" + id + "/more?t=0",
+    "https://youtube.com/clip/" + id + "?t=0",
     id,
     ...[
       "-1",
