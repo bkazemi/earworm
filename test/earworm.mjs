@@ -216,6 +216,7 @@ test("first deploy creates KV and uploads a Worker, then publish writes to KV", 
       env: {
         PATH: process.env.PATH,
         HOME: cwd,
+        npm_config_cache: process.env.npm_config_cache,
         EARWORM_SLUG: slug,
         CLOUDFLARE_API_BASE_URL: api.slice(0, -1),
         CLOUDFLARE_ACCOUNT_ID: account,

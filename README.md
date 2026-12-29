@@ -62,7 +62,7 @@ If you embed the player on another domain, use absolute URLs for both attributes
 
 ### Cloudflare Worker
 
-This creates a Worker and KV namespace named `earworm` and serves the collection at the root of the Worker's address.
+Deploy and publish use `npx` to download a pinned version of Wrangler on first use. This creates a Worker and KV namespace named `earworm` and serves the collection at the root of the Worker's address.
 
 ```sh
 npx wrangler login

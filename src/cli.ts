@@ -9,7 +9,6 @@ import {
   existsSync,
   unlinkSync,
 } from "node:fs"
-import { createRequire } from "node:module"
 import { dirname, join } from "node:path"
 import { normalize } from "./input.ts"
 import { page } from "./shared.ts"
@@ -19,11 +18,13 @@ const asset = (name: string) => new URL(name, import.meta.url)
 const config = ".earworm/wrangler.json"
 
 function wrangler(...args: string[]) {
-  const root = dirname(createRequire(import.meta.url).resolve("wrangler/package.json"))
+  const command = ["--yes", "wrangler@4.177.0", ...args, "--config", config]
 
-  execFileSync(process.execPath, [join(root, "bin/wrangler.js"), ...args, "--config", config], {
-    stdio: "inherit",
-  })
+  if (process.platform === "win32") {
+    const npx = join(dirname(process.execPath), "node_modules/npm/bin/npx-cli.js")
+
+    execFileSync(process.execPath, [npx, ...command], { stdio: "inherit" })
+  } else execFileSync("npx", command, { stdio: "inherit" })
 }
 
 function readSettings() {
