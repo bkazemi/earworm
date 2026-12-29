@@ -138,9 +138,7 @@ function main() {
       throw Error(`Refusing to overwrite ${path}. Run build in a dedicated directory.`)
   }
 
-  console.warn(
-    "Static publishing exposes ALL moments and notes in public/music.json, even in Mystery mode.",
-  )
+  console.warn("Static publishing exposes ALL moments and notes in public/music.json.")
 
   mkdirSync("public", { recursive: true })
 
