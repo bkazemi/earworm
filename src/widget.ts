@@ -46,10 +46,12 @@ const triangle =
 root.innerHTML = `<style>
 :host{all:initial;display:block;color-scheme:light dark}
 section{--ink:#252722;--paper:#faf6eb;--dim:#625e54;
-  color:var(--ink);font:16px/1.5 system-ui,sans-serif;max-width:640px;overflow-wrap:anywhere}
+  color:var(--ink);font:16px/1.5 EarwormFigtree,system-ui,sans-serif;max-width:640px;overflow-wrap:anywhere}
 @media(prefers-color-scheme:dark){section{--ink:#faf6eb;--paper:#20211e;--dim:#cec7bb}}
 [hidden]{display:none!important}
-button,a,h1,h2{font-family:EarwormNunito,system-ui,sans-serif;font-weight:700}
+button,a,h1,h2{font-family:inherit;font-weight:700}
+/* Nunito is only for the earworm wordmark. */
+.play,a{font-family:EarwormNunito,system-ui,sans-serif}
 a{display:inline-flex;align-items:center;text-decoration:none;color:inherit;gap:4px;font-size:19px}
 a:hover{text-decoration:underline}
 .ear{width:32px;aspect-ratio:1;background:currentColor;

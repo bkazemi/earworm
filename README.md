@@ -166,4 +166,4 @@ git push --follow-tags
 
 ## License
 
-[MIT](LICENSE). The earworm logo, player, and badge use Nunito Bold, licensed under the SIL Open Font License (`dist/OFL.txt`).
+[MIT](LICENSE). The earworm logo and badge use Nunito Bold, and the player's text uses Figtree. Both fonts are licensed under the SIL Open Font License (`dist/OFL.txt`).
