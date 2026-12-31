@@ -100,6 +100,12 @@ function main() {
 
   if (command === "publish") {
     readSettings()
+
+    if (data.moments.some((m) => m.audioUrl && !URL.canParse(m.audioUrl)))
+      console.warn(
+        "This collection has relative audio paths, and the Worker does not serve audio files. Use absolute URLs unless your host routes those paths to separate storage.",
+      )
+
     const path = ".earworm/" + crypto.randomUUID() + ".json"
 
     writeFileSync(path, json, { mode: 0o600, flag: "wx" })

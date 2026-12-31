@@ -102,6 +102,31 @@ function video(value: unknown) {
   }
 }
 
+function audio(value: unknown, keys: Map<string, string>) {
+  const raw = text(value)
+
+  if (!raw) throw Error("Use an audio URL or a relative web path")
+
+  if (raw.includes("#"))
+    throw Error("Remove the # fragment from the audio URL. Use start and end instead.")
+
+  const origin = "https://earworm.invalid"
+  const url = URL.parse(raw, origin)
+
+  // Resolving catches disguised origin changes such as /\evil.example/a.mp3.
+  const valid = /^https?:\/\//i.test(raw)
+    ? url && !url.username && !url.password
+    : url?.origin === origin && !URL.canParse(raw)
+
+  if (!valid) throw Error("Use an http(s):// audio URL without credentials, or a relative web path")
+
+  const audioKey = keys.get(raw) ?? "a:" + keys.size
+
+  keys.set(raw, audioKey)
+
+  return { audioUrl: raw, audioKey, time: undefined }
+}
+
 export function normalize(source: string): Collection {
   const doc = parseDocument(source, { stringKeys: true })
   const problem = doc.errors[0] ?? doc.warnings[0]
@@ -116,11 +141,18 @@ export function normalize(source: string): Collection {
   if (!Array.isArray(data.songs)) throw Error("Expected a songs list")
 
   const moments: Moment[] = []
+  const audioKeys = new Map<string, string>()
 
   for (const [i, item] of data.songs.entries()) {
     try {
-      const song = fields(item, "youtube artist title start end note snippets duration")
-      const { youtubeVideoId, time } = video(song.youtube)
+      const song = fields(item, "youtube audio artist title start end note snippets duration")
+
+      if ("youtube" in song === "audio" in song)
+        throw Error("Use either youtube or audio for each song")
+
+      const { time, ...media } =
+        "audio" in song ? audio(song.audio, audioKeys) : video(song.youtube)
+
       const duration = song.duration === undefined ? undefined : seconds(song.duration)
       const grouped = "snippets" in song
       const snippets = grouped ? song.snippets : [song]
@@ -148,7 +180,7 @@ export function normalize(source: string): Collection {
           throw Error("Moment exceeds duration")
 
         moments.push({
-          youtubeVideoId,
+          ...media,
           startSeconds,
           endSeconds,
           title: text(song.title),

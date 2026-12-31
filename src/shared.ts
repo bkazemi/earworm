@@ -1,11 +1,17 @@
-export interface Moment {
-  youtubeVideoId: string
+export type Source =
+  | { youtubeVideoId: string; audioUrl?: undefined; audioKey?: undefined }
+  | { audioUrl: string; audioKey: string; youtubeVideoId?: undefined }
+
+export type Moment = Source & {
   startSeconds: number
   endSeconds?: number
   title?: string
   artist?: string
   note?: string
 }
+
+// Audio uses a short key so full URLs stay out of the Worker's request logs.
+export const skipKey = (m: Source) => m.youtubeVideoId ?? m.audioKey
 
 export interface Collection {
   name?: string
@@ -21,7 +27,7 @@ export function draw(
   skip = new Set<string>(),
 ): PickedMoment | undefined {
   const n = moments.length
-  const playable = (m: Moment) => !skip.has(m.youtubeVideoId)
+  const playable = (m: Moment) => !skip.has(skipKey(m))
   const count = skip.size ? moments.filter(playable).length : n
 
   if (!count) return

@@ -1,4 +1,4 @@
-import { draw, type PickedMoment, type Collection } from "./shared.ts"
+import { draw, skipKey, type PickedMoment, type Collection } from "./shared.ts"
 
 declare const HEAD: string, FACE: string, VERSION: string
 
@@ -113,6 +113,7 @@ header,footer{display:flex;align-items:center;justify-content:space-between;gap:
 #screen{margin:16px auto 0}
 #screen:empty{width:100%;aspect-ratio:16/9;min-height:200px;border-radius:8px;background:black}
 iframe{display:block;width:100%;height:auto;min-width:200px;aspect-ratio:16/9;min-height:200px;border:0;border-radius:8px}
+audio{display:block;width:100%;margin:16px 0 0}
 h2{font-size:22px;margin:16px 0 0}
 p{margin:6px 0;color:var(--dim)}
 p:empty{display:none}
@@ -128,6 +129,7 @@ ${triangle}</button></div>
 <div class="panel" hidden>
 <header><a><i class="ear"></i>earworm</a><button id="close" aria-label="Collapse" title="Collapse">${triangle}</button></header>
 <div id="screen"></div>
+<audio controls preload="auto" hidden></audio>
 <div aria-live="polite"><h2></h2><p id="note"></p><p id="status"></p></div>
 <footer><button id="again" hidden>Again</button><button id="next" hidden>Another</button></footer>
 </div></section>`
@@ -144,6 +146,7 @@ const play = get(".play"),
   note = get("#note"),
   status = get("#status")
 
+const audio = root.querySelector("audio")!
 const again = root.querySelector<HTMLButtonElement>("#again")!
 const next = root.querySelector<HTMLButtonElement>("#next")!
 const link = root.querySelector("a")!
@@ -174,6 +177,9 @@ let player: Player | undefined
 let resume = false
 let pending = false
 let starting = false
+let selecting = false
+let failed = false
+let attempt = 0
 
 function showTitle(moment: PickedMoment, fallback: string) {
   title.textContent = [moment.title || fallback, moment.artist].filter(Boolean).join(" · ")
@@ -250,11 +256,15 @@ function createPlayer(): Promise<Player> {
             resolve(target)
           },
           onStateChange: ({ data, target }: { data: number; target: Player }) => {
-            if (data === 1 && (panel.hidden || screen.clientWidth < 200)) {
+            const inactive = selecting || current?.audioUrl
+
+            if (data === 1 && (inactive || panel.hidden || screen.clientWidth < 200)) {
               target.pauseVideo()
 
               return
             }
+
+            if (inactive) return
 
             if (data === 1 && current) {
               // YouTube's replay button, and sometimes a first play, starts at the beginning of the video.
@@ -262,7 +272,7 @@ function createPlayer(): Promise<Player> {
                 target.seekTo(current.startSeconds, true)
 
               starting = false
-              skip.delete(current.youtubeVideoId)
+              skip.delete(skipKey(current))
               showTitle(current, target.getVideoData?.().title || "Now playing")
               note.textContent = current.note || ""
               status.textContent = ""
@@ -271,10 +281,12 @@ function createPlayer(): Promise<Player> {
             if (data === 0) starting = true
           },
           onAutoplayBlocked: () => {
+            if (selecting || current?.audioUrl) return
+
             status.textContent = "Press play in the video to start."
           },
           onError: ({ data, target }: { data: number; target: Player }) => {
-            if (!current) return
+            if (selecting || !current?.youtubeVideoId) return
 
             if ([100, 101, 150].includes(data)) skip.add(current.youtubeVideoId)
 
@@ -294,12 +306,100 @@ function createPlayer(): Promise<Player> {
   })
 }
 
+function playAudio() {
+  const id = attempt
+
+  audio.play().catch(({ name }: Error) => {
+    // Pausing or changing the source rejects with AbortError.
+    if (id !== attempt || failed || name === "AbortError") return
+
+    if (name === "NotAllowedError") status.textContent = "Press play in the player to start."
+    else audioFailed()
+  })
+}
+
+const audioActive = () => !selecting && !!current?.audioUrl
+
+function audioFailed() {
+  if (!audioActive() || failed) return
+
+  failed = true
+
+  if (audio.error?.code === MediaError.MEDIA_ERR_NETWORK) {
+    status.textContent = "The connection was interrupted. Try Again."
+
+    return
+  }
+
+  skip.add(skipKey(current!))
+
+  status.textContent = current!.onlyMoment
+    ? "This audio can’t play here. Try Again."
+    : "This audio can’t play here. Try Again or another moment."
+}
+
+// Hosts without byte ranges can't seek, and a browser may still report the start as seekable.
+function checkStart() {
+  if (!audioActive() || !starting) return
+
+  const { seekable, readyState, currentTime } = audio
+  const ready = readyState >= HTMLMediaElement.HAVE_FUTURE_DATA
+  const start = current!.startSeconds
+  let reachable = !start
+
+  for (let i = 0; i < seekable.length; i++)
+    reachable ||= seekable.start(i) <= start && start < seekable.end(i)
+
+  if (!ready && !seekable.length) return
+
+  starting = !ready
+
+  // A failed jump starts near zero. The listener may have already scrubbed elsewhere.
+  if (reachable && (!ready || !start || currentTime > 0.5)) return
+
+  failed = true
+  resume = starting = false
+  // Unload so neither the native controls nor reopening can play the wrong section.
+  audio.removeAttribute("src")
+  audio.load()
+
+  status.textContent =
+    "Couldn’t jump to this moment. The audio may be shorter than expected, or its host may not support seeking. " +
+    (current!.onlyMoment ? "Try Again." : "Try another moment.")
+}
+
+audio.onloadedmetadata = audio.oncanplay = checkStart
+audio.onerror = audioFailed
+
+audio.onplaying = () => {
+  if (!audioActive() || panel.hidden) {
+    audio.pause()
+
+    return
+  }
+
+  checkStart()
+
+  if (failed) return
+
+  skip.delete(skipKey(current!))
+  showTitle(current!, "Now playing")
+  note.textContent = current!.note || ""
+  status.textContent = ""
+}
+
+function pausePlayers() {
+  audio.pause()
+  player?.pauseVideo()
+}
+
 async function load(replay = false) {
   const active = root.activeElement
 
   next.disabled = again.disabled = true
-  player?.pauseVideo()
+  pausePlayers()
   resume = false
+  selecting = !replay
   title.textContent = note.textContent = ""
   status.textContent = "Finding a moment…"
 
@@ -309,8 +409,10 @@ async function load(replay = false) {
 
       if (!moment) {
         if (skip.size && current) {
-          showTitle(current, player?.getVideoData?.().title || "Video unavailable")
-          status.textContent = "No other videos available. Try Again or reload the page."
+          if (current.youtubeVideoId)
+            showTitle(current, player?.getVideoData?.().title || "Video unavailable")
+
+          status.textContent = "No other moments can play. Try Again or reload the page."
         } else status.textContent = "No moments yet. Try again later."
 
         return
@@ -323,7 +425,13 @@ async function load(replay = false) {
       next.textContent = "Another"
     }
 
-    player ??= await createPlayer()
+    selecting = false
+    const { youtubeVideoId, audioUrl, startSeconds, endSeconds } = current!
+
+    screen.hidden = !!audioUrl
+    audio.hidden = !audioUrl
+
+    if (!audioUrl) player ??= await createPlayer()
 
     if (panel.hidden) {
       pending = true
@@ -331,18 +439,31 @@ async function load(replay = false) {
       return
     }
 
-    const { youtubeVideoId, startSeconds, endSeconds } = current!
-
     starting = true
 
-    player.loadVideoById({
-      videoId: youtubeVideoId,
+    if (audioUrl) {
+      const url = new URL(audioUrl, source || base)
+
+      if (!["http:", "https:"].includes(url.protocol)) throw Error()
+
+      url.hash = "t=" + startSeconds + (endSeconds == null ? "" : "," + endSeconds)
+      failed = false
+      attempt++
+      audio.src = url.href
+      playAudio()
+
+      return
+    }
+
+    player!.loadVideoById({
+      videoId: youtubeVideoId!,
       startSeconds,
       ...(endSeconds == null ? {} : { endSeconds }),
     })
   } catch {
     status.textContent = "Couldn't load the collection or player. Check your connection and retry."
   } finally {
+    selecting = false
     next.disabled = again.disabled = false
     again.hidden = !current
     next.hidden = !!current?.onlyMoment
@@ -410,8 +531,11 @@ function showPanel(open: boolean) {
 }
 
 close.onclick = () => {
-  resume = !next.disabled && [-1, 1, 3].includes(player?.getPlayerState() ?? 0)
-  player?.pauseVideo()
+  resume =
+    !next.disabled &&
+    (current?.audioUrl ? !audio.paused : [-1, 1, 3].includes(player?.getPlayerState() ?? 0))
+
+  pausePlayers()
   showPanel(false)
   play.setAttribute("aria-label", "Reopen earworm")
 }
@@ -421,7 +545,7 @@ let opened = false
 play.onclick = () => {
   showPanel(true)
 
-  if (!standalone && screen.clientWidth < 200) {
+  if (!standalone && panel.clientWidth < 228) {
     showPanel(false)
     location.assign(base)
 
@@ -434,7 +558,10 @@ play.onclick = () => {
   } else if (pending) {
     pending = false
     void load(true)
-  } else if (resume) player?.playVideo()
+  } else if (resume) {
+    if (current?.audioUrl) playAudio()
+    else player?.playVideo()
+  }
 
   if (!standalone) close.focus()
   else {

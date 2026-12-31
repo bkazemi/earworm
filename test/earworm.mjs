@@ -8,7 +8,7 @@ import { promisify } from "node:util"
 import { execFile, spawnSync } from "node:child_process"
 import { createServer } from "node:http"
 import { once } from "node:events"
-import { chromium } from "playwright"
+import { chromium, firefox } from "playwright"
 import { Miniflare, convertV4MiniflareOptions } from "miniflare"
 import { normalize } from "../src/input.ts"
 import { draw } from "../src/shared.ts"
@@ -84,9 +84,73 @@ test("normalize, validate and allowlist", () => {
     assert.throws(() => parse(song), song)
 
   assert.throws(() => parse("youtu.be/" + id), /Use a YouTube video ID or a full https/)
-  assert.throws(() => normalize("songs: [{start: 0}]"), /Use a YouTube video ID/)
+  assert.throws(() => normalize("songs: [{start: 0}]"), /Song 1 .*either youtube or audio/)
   assert.throws(() => normalize("songs: &x [*x]"))
   assert.throws(() => parse(id + "\n    title: Foo: Bar"), /Invalid YAML\..*line 3, column \d+/)
+})
+
+test("audio sources", () => {
+  const parse = (song) => normalize("songs:\n  - audio: " + song).moments
+  const start = "\n    start: 0"
+
+  assert.deepEqual(JSON.parse(JSON.stringify(parse("./a.mp3?v=1\n    start: 0\n    end: 0:14"))), [
+    { audioUrl: "./a.mp3?v=1", audioKey: "a:0", startSeconds: 0, endSeconds: 14 },
+  ])
+
+  for (const url of ["a b.mp3", "../a.mp3", "/a.mp3", "HTTP://example.org/a.mp3?token=x"])
+    assert.equal(parse(url + start)[0].audioUrl, url)
+
+  const { moments } = normalize(`songs:
+  - audio: b.mp3
+    title: B
+    duration: 60
+    snippets: [{start: 1, end: 2, note: Bass}, {start: "0:42"}]
+  - youtube: ${id}
+    start: 0
+  - audio: a.mp3
+    start: 0
+  - audio: b.mp3
+    start: 5`)
+
+  assert.deepEqual(
+    moments.map((m) => m.audioKey),
+    ["a:0", "a:0", undefined, "a:1", "a:0"],
+  )
+
+  assert.deepEqual([moments[0].title, moments[0].note, moments[1].startSeconds], ["B", "Bass", 42])
+
+  // Both snippets of a failed file leave the shuffle, as they do for a video.
+  for (let step = 0; step < 10; step++)
+    assert.notEqual(draw(moments, 23, step, new Set(["a:0"])).audioUrl, "b.mp3")
+
+  for (const [song, message] of [
+    ["a.mp3#t=42" + start, /start and end instead/],
+    ["https://example.org/a.mp3#x" + start, /start and end instead/],
+    ["a.mp3", /timestamp/],
+    ["a.mp3?t=42", /timestamp/],
+    ["a.mp3\n    start: 5\n    duration: 5", /exceeds duration/],
+    [`a.mp3\n    youtube: ${id}` + start, /either youtube or audio/],
+    ['" "' + start, /Use an audio URL/],
+    ["" + start, /Put numbers in quotes/],
+    ...[
+      "//evil.example/a.mp3",
+      String.raw`/\evil.example/a.mp3`,
+      String.raw`\\evil.example/a.mp3`,
+      '"/\\t/evil.example/a.mp3"',
+      "https:a.mp3",
+      "https://user:pass@example.org/a.mp3",
+      "https://user@example.org/a.mp3",
+      "file:///a.mp3",
+      "data:audio/mp3,x",
+      "javascript:alert(1)",
+      String.raw`C:\music\a.mp3`,
+    ].map((url) => [url + start, /without credentials/]),
+  ])
+    assert.throws(
+      () => parse(song),
+      (e) => message.test(e.message) && e.message.startsWith("Song 1"),
+      song,
+    )
 })
 
 test("complete rounds, including one and two moments", () => {
@@ -164,6 +228,47 @@ async function serve(t, fn) {
   t.after(() => server.close())
 
   return "http://127.0.0.1:" + server.address().port + "/"
+}
+
+async function openPage(t, browser) {
+  const page = await browser.newPage()
+
+  t.after(() => page.close())
+
+  page.setDefaultTimeout(4000)
+  const errors = []
+
+  page.on("pageerror", (e) => errors.push(e.message))
+  t.after(() => assert.deepEqual(errors, []))
+
+  await page.route("https://www.youtube.com/iframe_api", (route) =>
+    route.fulfill({
+      contentType: "text/javascript",
+      body: `if (!window.YT?.loading) {
+  window.calls=[]
+  window.YT={Player:class {
+    constructor(node,{events}) {
+      window.player=this
+      this.events=events
+      node.replaceWith(document.createElement("iframe"))
+      events.onReady({target:this})
+    }
+    change(data){this.state=data;this.events.onStateChange({data,target:this})}
+    getPlayerState(){return this.state}
+    getVideoData(){return {title:"Fallback"}}
+    pauseVideo(){this.change(2)}
+    playVideo(){this.change(1)}
+    getCurrentTime(){return this.time}
+    seekTo(time){this.time=time}
+    loadVideoById(args){calls.push(args);this.time=0;this.playVideo()}
+  }}}`,
+    }),
+  )
+
+  const click = (name) => page.getByRole("button", { name, exact: true }).click()
+  const calls = () => page.evaluate(() => window.calls)
+
+  return { page, click, calls }
 }
 
 test("first deploy creates KV and uploads a Worker, then publish writes to KV", async (t) => {
@@ -246,7 +351,7 @@ test("first deploy creates KV and uploads a Worker, then publish writes to KV", 
   for (const command of ["deploy", "publish"])
     await assert.rejects(run(command, "other"), /EARWORM_SLUG does not match/)
 
-  await run("publish")
+  assert.doesNotMatch((await run("publish")).stderr, /relative audio paths/)
 
   assert.deepEqual(writes, [
     {
@@ -254,6 +359,12 @@ test("first deploy creates KV and uploads a Worker, then publish writes to KV", 
       body: JSON.stringify(collection),
     },
   ])
+
+  const audio = "songs: [{audio: a.mp3, start: 0}, {audio: ./b.mp3, start: 1}]"
+
+  writeFileSync(join(cwd, "earworm.yaml"), audio)
+  assert.equal((await run("publish")).stderr.match(/relative audio paths/g).length, 1)
+  assert.equal(writes[1].body, JSON.stringify(normalize(audio)))
 })
 
 test("Worker serves the collection at the root or under a slug", async () => {
@@ -410,49 +521,8 @@ test("static build, local Worker KV, pages and cross-origin widgets", async (t) 
 
   t.after(() => browser.close())
 
-  async function openPage(t) {
-    const page = await browser.newPage()
-
-    t.after(() => page.close())
-
-    page.setDefaultTimeout(4000)
-    const errors = []
-
-    page.on("pageerror", (e) => errors.push(e.message))
-    t.after(() => assert.deepEqual(errors, []))
-
-    await page.route("https://www.youtube.com/iframe_api", (route) =>
-      route.fulfill({
-        contentType: "text/javascript",
-        body: `if (!window.YT?.loading) {
-    window.calls=[]
-    window.YT={Player:class {
-      constructor(node,{events}) {
-        window.player=this
-        this.events=events
-        node.replaceWith(document.createElement("iframe"))
-        events.onReady({target:this})
-      }
-      change(data){this.state=data;this.events.onStateChange({data,target:this})}
-      getPlayerState(){return this.state}
-      getVideoData(){return {title:"Fallback"}}
-      pauseVideo(){this.change(2)}
-      playVideo(){this.change(1)}
-      getCurrentTime(){return this.time}
-      seekTo(time){this.time=time}
-      loadVideoById(args){calls.push(args);this.time=0;this.playVideo()}
-    }}}`,
-      }),
-    )
-
-    const click = (name) => page.getByRole("button", { name, exact: true }).click()
-    const calls = () => page.evaluate(() => window.calls)
-
-    return { page, click, calls }
-  }
-
   await t.test("badge links and narrow embeds", async (t) => {
-    const { page, calls } = await openPage(t)
+    const { page, calls } = await openPage(t, browser)
 
     for (const base of [site, worker]) {
       await page.goto(host)
@@ -479,7 +549,7 @@ test("static build, local Worker KV, pages and cross-origin widgets", async (t) 
   })
 
   await t.test("playback on standalone pages and cross-origin widgets", async (t) => {
-    const { page, click, calls } = await openPage(t)
+    const { page, click, calls } = await openPage(t, browser)
 
     for (const base of [site, worker]) {
       for (const inline of [false, true]) {
@@ -568,7 +638,7 @@ test("static build, local Worker KV, pages and cross-origin widgets", async (t) 
           await page.getByText(/can’t play here. Try Again/).waitFor()
         } else {
           await click("Another")
-          await page.getByText(/No other videos/).waitFor()
+          await page.getByText(/No other moments/).waitFor()
         }
 
         assert.equal((await calls()).length, 6)
@@ -579,7 +649,7 @@ test("static build, local Worker KV, pages and cross-origin widgets", async (t) 
   })
 
   await t.test("appearance, keyboard controls and background playback", async (t) => {
-    const { page, click, calls } = await openPage(t)
+    const { page, click, calls } = await openPage(t, browser)
 
     await page.emulateMedia({ colorScheme: "dark", reducedMotion: "reduce" })
     await page.goto(host + "static")
@@ -666,7 +736,7 @@ test("static build, local Worker KV, pages and cross-origin widgets", async (t) 
   await t.test(
     "recovery from connection failures, empty collections and player timeouts",
     async (t) => {
-      const { page, click, calls } = await openPage(t)
+      const { page, click, calls } = await openPage(t, browser)
 
       await page.route(site + "music.json", (route) => route.abort(), { times: 1 })
       await page.goto(site)
@@ -733,3 +803,580 @@ test("static build, local Worker KV, pages and cross-origin widgets", async (t) 
     },
   )
 })
+
+// Ten seconds of silence, as 8-bit PCM and as 32 kbps MP3 frames.
+const wav = Buffer.alloc(44 + 80000, 128)
+
+wav.write("RIFF\0\0\0\0WAVEfmt ", "latin1")
+wav.writeUInt32LE(wav.length - 8, 4)
+wav.writeUInt32LE(16, 16)
+wav.writeUInt16LE(1, 20)
+wav.writeUInt16LE(1, 22)
+wav.writeUInt32LE(8000, 24)
+wav.writeUInt32LE(8000, 28)
+wav.writeUInt16LE(1, 32)
+wav.writeUInt16LE(8, 34)
+wav.write("data", 36)
+wav.writeUInt32LE(80000, 40)
+const mp3 = Buffer.alloc(104 * 383)
+
+for (let i = 0; i < mp3.length; i += 104) mp3.writeUInt32BE(0xfffb10c4, i)
+
+const engines = { chromium, firefox }
+
+for (const engine of Object.keys(engines))
+  test("audio playback in " + engine, { concurrency: 4, timeout: 120000 }, async (t) => {
+    const cwd = mkdtempSync(join(tmpdir(), "earworm-"))
+
+    t.after(() => rmSync(cwd, { recursive: true, force: true }))
+    writeFileSync(join(cwd, "earworm.yaml"), "songs: [{audio: ./recordings/a.wav, start: 0}]")
+    const built = spawnSync(process.execPath, [resolve("dist/cli.js"), "build"], { cwd })
+
+    assert.equal(built.status, 0)
+    const { default: worker } = await import("../dist/worker.js")
+    const collections = {}
+    const missing = new Set()
+    const gates = {}
+    const requests = []
+
+    // Serves /static/<name>/ and /worker/<name>/, each with a recordings folder beside the collection.
+    const site = await serve(t, async (req, res) => {
+      const url = new URL(req.url, "http://localhost")
+      const [, kind, name, ...rest] = url.pathname.split("/")
+      const path = rest.join("/")
+
+      requests.push(req.url)
+
+      if (path.startsWith("recordings/")) {
+        await gates[name]
+
+        if (missing.has(name)) return res.writeHead(404).end()
+
+        const body = path.endsWith(".mp3") ? mp3 : wav
+        const type = path.endsWith(".mp3") ? "audio/mpeg" : "audio/wav"
+        const range = !path.includes("norange") && /bytes=(\d+)-(\d*)/.exec(req.headers.range)
+        const headers = { "Content-Type": type, "Cache-Control": "no-store" }
+
+        if (!range)
+          return res.writeHead(200, { ...headers, "Content-Length": body.length }).end(body)
+
+        const from = Number(range[1])
+        const to = Math.min(Number(range[2] || Infinity), body.length - 1)
+
+        return res
+          .writeHead(206, {
+            ...headers,
+            "Accept-Ranges": "bytes",
+            "Content-Range": `bytes ${from}-${to}/${body.length}`,
+            "Content-Length": to - from + 1,
+          })
+          .end(body.subarray(from, to + 1))
+      }
+
+      if (kind === "worker") {
+        const COLLECTION = { get: async () => collections[name] }
+        const reply = await worker.fetch(new Request(url), { SLUG: "worker/" + name, COLLECTION })
+
+        return res
+          .writeHead(reply.status, Object.fromEntries(reply.headers))
+          .end(await reply.text())
+      }
+
+      res.setHeader("Access-Control-Allow-Origin", "*")
+
+      if (path === "music.json") return res.end(JSON.stringify(collections[name]))
+
+      if (path && path !== "earworm.js") return res.writeHead(404).end()
+
+      res.setHeader("Content-Type", path ? "text/javascript" : "text/html")
+      res.end(readFileSync(join(cwd, "public", path || "index.html")))
+    })
+
+    // Embeds the collection at the same path on the other server.
+    const host = await serve(t, (req, res) => {
+      const { pathname, searchParams } = new URL(req.url, site)
+      const base = site.slice(0, -1) + pathname
+
+      const script = pathname.startsWith("/worker")
+        ? `src="${base}embed.js"`
+        : `src="${base}earworm.js" data-src="${base}music.json"`
+
+      res.setHeader("Content-Type", "text/html")
+
+      res.end(
+        `<!doctype html><body style="margin:0;width:${searchParams.get("w") ?? 640}px"><script ${script} defer></script>`,
+      )
+    })
+
+    const browser = await engines[engine].launch()
+
+    t.after(() => browser.close())
+
+    async function open(t, url, yaml) {
+      collections[url.split("/")[4]] = normalize(yaml)
+      const opened = await openPage(t, browser)
+      const { page } = opened
+      const audio = page.locator("audio")
+
+      page.setDefaultTimeout(8000)
+      await page.goto(url)
+
+      await audio.evaluate((el) => {
+        window.log = []
+
+        for (const type of ["playing", "pause", "ended"])
+          el.addEventListener(type, () => log.push([type, el.currentTime]))
+      })
+
+      const state = () =>
+        audio.evaluate((el) => ({
+          paused: el.paused,
+          time: el.currentTime,
+          src: el.currentSrc,
+          hidden: el.hidden,
+        }))
+
+      // Waits for the nth event of a type and returns its position.
+      const event = async (type, n = 1) => {
+        const find = ([type, n]) => log.filter((e) => e[0] === type)[n - 1]
+
+        await page.waitForFunction(find, [type, n])
+
+        return (await page.evaluate(find, [type, n]))[1]
+      }
+
+      const see = (text) => page.getByText(text).waitFor()
+
+      const loaded = () =>
+        page.waitForFunction(
+          () =>
+            document.querySelector("[data-earworm-version]").shadowRoot.querySelector("audio")
+              .readyState,
+        )
+
+      return { ...opened, audio, state, event, see, loaded }
+    }
+
+    const near = (actual, expected) =>
+      assert.ok(actual > expected - 0.1 && actual < expected + 0.6, `${actual} is near ${expected}`)
+
+    const video = `\n  - youtube: ${id}\n    start: 42`
+    const tests = []
+    const scenario = (name, fn) => tests.push(t.test(name, fn))
+
+    for (const kind of ["static", "worker"])
+      for (const [origin, ext] of [
+        [site, "wav"],
+        [host, "mp3"],
+      ])
+        scenario(`${kind} ${origin === site ? "page" : "embed"} snippet and replay`, async (t) => {
+          const name = "snippet" + ext
+
+          const { page, click, calls, state, event, see } = await open(
+            t,
+            `${origin}${kind}/${name}/`,
+            `songs: [{audio: "./recordings/a.${ext}?v=1", title: Rehearsal, artist: The Trio, start: 3, end: 4, note: Bass}]`,
+          )
+
+          await click("Play an earworm")
+          near(await event("playing"), 3)
+          await see("Rehearsal · The Trio")
+          await see("Bass")
+          near(await event("pause"), 4)
+          assert.equal((await state()).src, `${site}${kind}/${name}/recordings/a.${ext}?v=1#t=3,4`)
+          await click("Again")
+          near(await event("playing", 2), 3)
+          near(await event("pause", 2), 4)
+          assert.equal(await page.locator("#next").isHidden(), true)
+          assert.equal(await calls(), undefined)
+          assert.equal(await page.locator("script[src*=youtube]").count(), 0)
+        })
+
+    scenario("mixed rounds, switching and inactive players", async (t) => {
+      const { page, click, calls, audio, state, see } = await open(
+        t,
+        host + "static/mixed/",
+        `songs:
+  - audio: recordings/a.wav
+    title: Song
+    snippets: [{start: 1}, {start: 5}]${video}`,
+      )
+
+      const seen = []
+
+      for (let i = 0; i < 9; i++) {
+        await click(i ? "Another" : "Play an earworm")
+        await page.locator("h2").filter({ hasText: /./ }).waitFor()
+        const { hidden, paused, src } = await state()
+
+        assert.equal(await page.locator("#screen").isHidden(), !hidden)
+        assert.equal(paused, hidden)
+
+        if (hidden) {
+          await see("Fallback")
+
+          if (src) {
+            await audio.evaluate((el) => void el.play().catch(() => {}))
+            await page.waitForFunction(() => log.at(-1)[0] === "pause")
+            assert.equal((await state()).paused, true)
+          }
+
+          assert.equal(await page.locator("h2").textContent(), "Fallback")
+        } else {
+          await see("Song")
+
+          if (await calls()) {
+            assert.equal(await page.evaluate(() => player.state), 2)
+
+            // Late events from the hidden video.
+            await page.evaluate(() => {
+              player.change(1)
+              player.events.onError({ data: 150, target: player })
+              player.events.onAutoplayBlocked()
+            })
+
+            assert.equal(await page.evaluate(() => player.state), 2)
+            assert.equal(await page.locator("#status").textContent(), "")
+            assert.equal(await page.locator("h2").textContent(), "Song")
+          }
+        }
+
+        seen.push(hidden ? "video" : new URL(src).hash)
+      }
+
+      for (let i = 0; i < 9; i += 3)
+        assert.deepEqual(seen.slice(i, i + 3).sort(), ["#t=1", "#t=5", "video"])
+
+      assert.equal((await calls()).length, 3)
+    })
+
+    scenario("placeholder keeps its size while the video API loads", async (t) => {
+      const { page, click, state } = await open(
+        t,
+        host + "worker/placeholder/",
+        `songs:\n  - audio: recordings/a.wav\n    start: 0${video}`,
+      )
+
+      const api = Promise.withResolvers()
+
+      await page.route("https://www.youtube.com/iframe_api", async (route) => {
+        await api.promise
+        await route.fallback()
+      })
+
+      await click("Play an earworm")
+
+      await page.waitForFunction(
+        () => document.querySelector("script[src*=youtube]") || log.length > 0,
+      )
+
+      if (!(await state()).hidden) await click("Another")
+
+      await page.waitForFunction(() => document.querySelector("script[src*=youtube]"))
+      const size = await page.locator("#screen:empty").boundingBox()
+
+      assert.equal(size.width, 612)
+      api.resolve()
+      await page.locator("iframe").waitFor()
+      assert.deepEqual(await page.locator("#screen").boundingBox(), size)
+      assert.equal((await state()).paused, true)
+    })
+
+    scenario("collapse, resume, manual pause and natural end", async (t) => {
+      const url = host + "static/collapse/?w=228"
+
+      const { page, click, audio, state, event } = await open(
+        t,
+        url,
+        "songs: [{audio: recordings/a.wav, start: 7}]",
+      )
+
+      await click("Play an earworm")
+      near(await event("playing"), 7)
+      const { src } = await state()
+
+      await click("Collapse")
+      const { paused, time } = await state()
+
+      assert.equal(paused, true)
+      // Media keys can still reach a collapsed player.
+      await audio.evaluate((el) => void el.play().catch(() => {}))
+      await event("pause", 2)
+      assert.equal((await state()).paused, true)
+      await click("Reopen earworm")
+      await page.waitForFunction(() => log.at(-1)[0] === "playing")
+      const resumed = await state()
+
+      assert.equal(resumed.paused, false)
+      assert.equal(resumed.src, src)
+      assert.ok(resumed.time >= time)
+      assert.equal(page.url(), url)
+
+      await audio.evaluate((el) => el.pause())
+      await click("Collapse")
+      await click("Reopen earworm")
+      assert.equal((await state()).paused, true)
+      await audio.evaluate((el) => el.play())
+      near(await event("ended"), 10)
+      await click("Collapse")
+      await click("Reopen earworm")
+      assert.equal((await state()).paused, true)
+      near((await state()).time, 10)
+
+      // One pixel narrower opens the collection page.
+      await page.goto(host + "static/collapse/?w=227")
+      await click("Play an earworm")
+      await page.waitForURL(site + "static/collapse/")
+    })
+
+    scenario("collapse while the file loads", async (t) => {
+      const gate = Promise.withResolvers()
+
+      gates.loading = gate.promise
+
+      const { page, click, state, event, loaded } = await open(
+        t,
+        host + "worker/loading/",
+        "songs: [{audio: recordings/a.wav, title: Song, start: 3}]",
+      )
+
+      await click("Play an earworm")
+      await page.locator("#again:enabled").waitFor()
+      await click("Collapse")
+      gate.resolve()
+
+      await loaded()
+
+      assert.equal((await state()).paused, true)
+      assert.equal(await page.evaluate(() => log.some(([type]) => type === "playing")), false)
+      await click("Reopen earworm")
+      near(await event("playing"), 3)
+      assert.equal(await page.locator("#status").textContent(), "")
+    })
+
+    for (const kind of ["static", "worker"])
+      scenario(kind + " missing file leaves the shuffle until a retry works", async (t) => {
+        const name = "missing" + kind
+
+        missing.add(name)
+
+        const { page, click, calls, event, see } = await open(
+          t,
+          `${host}${kind}/${name}/`,
+          `songs:
+  - audio: recordings/a.wav?token=secret
+    title: Song
+    snippets: [{start: 1}, {start: 2}]${video}`,
+        )
+
+        await click("Play an earworm")
+        await see(/Song|Fallback|can’t play/)
+
+        // Rounds hold two missing snippets, so one comes up within two draws.
+        if (await calls()) await click("Another")
+
+        await see("This audio can’t play here. Try Again or another moment.")
+        assert.equal(await page.locator("h2").textContent(), "")
+        const videos = (await calls())?.length ?? 0
+
+        await click("Another")
+        await see("Fallback")
+        assert.equal((await calls()).length, videos + 1)
+        assert.equal(await page.locator("#next").isHidden(), true)
+
+        const draws = requests.filter((url) => url.includes(name + "/random"))
+
+        assert.equal(draws.length > 0, kind === "worker")
+
+        if (kind === "worker") {
+          assert.match(draws.at(-1), /skip=a%3A0$/)
+          assert.ok(!draws.some((url) => url.includes("secret")))
+        }
+
+        await page.goto(`${host}${kind}/${name}/`)
+        collections[name] = normalize("songs: [{audio: recordings/a.wav, title: Song, start: 1}]")
+        await page.reload()
+
+        await page
+          .locator("audio")
+          .evaluate((el) => (window.log = []) && (el.onplay = () => log.push(["play", 0])))
+
+        await click("Play an earworm")
+        await see("This audio can’t play here. Try Again.")
+        missing.delete(name)
+        await click("Again")
+        await see("Song")
+        await event("play", 2)
+      })
+
+    scenario("refused connection, then no playable moments, then recovery", async (t) => {
+      const closed = createServer().listen(0, "127.0.0.1")
+
+      await once(closed, "listening")
+      const { port } = closed.address()
+
+      closed.close()
+
+      const { page, click, see } = await open(
+        t,
+        host + "static/refused/",
+        `songs:
+  - audio: http://127.0.0.1:${port}/a.wav
+    start: 1
+  - audio: http://127.0.0.1:${port}/b.wav
+    start: 1`,
+      )
+
+      await click("Play an earworm")
+      await see(/can’t play here/)
+      await click("Another")
+      await see(/can’t play here/)
+
+      if (await page.locator("#next").isVisible()) {
+        await click("Another")
+        await see(/No other moments can play/)
+      }
+
+      const server = createServer((req, res) =>
+        res.writeHead(200, { "Content-Type": "audio/wav" }).end(wav),
+      ).listen(port, "127.0.0.1")
+
+      t.after(() => server.close())
+      await once(server, "listening")
+      await click("Again")
+      // This server ignores ranges, so the file now loads but can't seek.
+      await see(/Couldn’t jump/)
+    })
+
+    for (const ext of ["wav", "mp3"])
+      scenario(`${ext} host without ranges never plays the wrong section`, async (t) => {
+        const { page, click, audio, event, see } = await open(
+          t,
+          `${site}static/norange${ext}/`,
+          `songs:
+  - audio: recordings/norange.${ext}
+    title: Song
+    snippets: [{start: 5}, {start: 6}, {start: 0}]`,
+        )
+
+        await click("Play an earworm")
+
+        for (let failures = 0, i = 0; i < 3; i++) {
+          await see(/Couldn’t jump|Song/)
+          const title = await page.locator("h2").textContent()
+
+          if (title) near(await event("playing"), 0)
+          else {
+            failures++
+            assert.equal(await audio.evaluate((el) => el.paused && !el.hasAttribute("src")), true)
+            await click("Again")
+            await see(/Couldn’t jump/)
+          }
+
+          // The snippet at zero stays eligible after the others fail.
+          if (i === 2) assert.equal(failures, 2)
+          else await click("Another")
+        }
+      })
+
+    scenario("start past the end of the file", async (t) => {
+      const { click, see } = await open(
+        t,
+        site + "static/past/",
+        "songs: [{audio: recordings/a.wav, start: 30}]",
+      )
+
+      await click("Play an earworm")
+      await see(/may be shorter.*Try Again\.$/)
+    })
+
+    scenario("seeking before the snippet during loading", async (t) => {
+      const { click, audio, event, see } = await open(
+        t,
+        site + "static/early-seek/",
+        "songs: [{audio: recordings/a.wav, title: Song, start: 7}]",
+      )
+
+      await audio.evaluate((el) => {
+        el.addEventListener("loadedmetadata", () => (el.currentTime = 5), {
+          once: true,
+          capture: true,
+        })
+      })
+
+      await click("Play an earworm")
+      near(await event("playing"), 5)
+      await see("Song")
+    })
+
+    scenario("blocked autoplay, empty ranges, cancellation and interrupted loading", async (t) => {
+      const { page, click, audio, state, event, see, loaded } = await open(
+        t,
+        site + "static/errors/",
+        "songs: [{audio: recordings/a.wav, title: Song, start: 3}]",
+      )
+
+      const reject = (name) =>
+        audio.evaluate((el, name) => {
+          el.play = () => {
+            delete el.play
+
+            return Promise.reject(new DOMException("", name))
+          }
+        }, name)
+
+      await reject("NotAllowedError")
+      await click("Play an earworm")
+      await see("Press play in the player to start.")
+      await audio.evaluate((el) => el.play())
+      near(await event("playing"), 3)
+      await see("Song")
+
+      await reject("AbortError")
+      await click("Again")
+
+      await loaded()
+
+      assert.equal(await page.locator("#status").textContent(), "Finding a moment…")
+
+      // Some files report no ranges until they can play.
+      await audio.evaluate((el) => {
+        const { seekable } = el
+
+        Object.defineProperty(el, "seekable", {
+          configurable: true,
+          get: () => (el.readyState < 3 ? { length: 0 } : (delete el.seekable, el.seekable)),
+        })
+
+        return seekable.length
+      })
+
+      await click("Again")
+      await see("Song")
+      assert.equal((await state()).paused, false)
+
+      await audio.evaluate((el) => {
+        window.changes = 0
+
+        new MutationObserver(() => changes++).observe(el.getRootNode().querySelector("#status"), {
+          childList: true,
+        })
+
+        Object.defineProperty(el, "error", { configurable: true, value: { code: 2 } })
+        el.dispatchEvent(new Event("error"))
+        el.dispatchEvent(new Event("error"))
+      })
+
+      await see("The connection was interrupted. Try Again.")
+      assert.equal(await page.evaluate(() => changes), 1)
+      await audio.evaluate((el) => delete el.error)
+
+      await reject("NotSupportedError")
+      await click("Again")
+      await see("This audio can’t play here. Try Again.")
+      await click("Again")
+      await see("Song")
+    })
+
+    await Promise.all(tests)
+  })
